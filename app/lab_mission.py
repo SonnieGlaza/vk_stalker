@@ -23,7 +23,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from app.artifact_hunt import _load_location_thumb, _paste_circle, _paste_rounded
+from app.artifact_hunt import _cover_crop, _load_location_thumb, _paste_circle, _paste_rounded
 from app.combat_loot import grant_combat_loot
 from app.death_flavor import encounter_phrase_for_kind, killer_label_for_kind
 from app.enemy_hud import EnemyHudSlot, default_hp_for_kind, draw_enemy_hud
@@ -237,24 +237,18 @@ def _paste_lab_field_background(
 ) -> bool:
     """Фон поля уровня: своя карта лаборатории, иначе фото локации.
 
-    Карты владельца вертикальные, поэтому вписываем их в квадрат поля целиком
-    (без обрезки краёв) и слегка притемняем — как фото локации в других режимах.
+    Карту вписываем так же, как фото локации (``paste_location_field_photo``):
+    заполняем квадрат поля целиком (cover), а не оставляем чёрные полосы по
+    краям. Иначе вертикальные карты выглядят «съехавшими» и поле кажется
+    обрезанным.
     """
     path = LAB_LEVEL_FIELD_IMAGES.get((str(session.lab_id), int(session.level)))
     if path is not None and path.is_file():
         try:
             img = Image.open(path).convert("RGBA")
-            scale = min(grid_px / img.width, grid_px / img.height)
-            img = img.resize(
-                (max(1, int(img.width * scale)), max(1, int(img.height * scale))),
-                Image.Resampling.LANCZOS,
-            )
-            img.putalpha(alpha)
-            canvas.paste(
-                img,
-                (margin + (grid_px - img.width) // 2, margin + (grid_px - img.height) // 2),
-                img,
-            )
+            field = _cover_crop(img, grid_px, grid_px)
+            field.putalpha(alpha)
+            canvas.paste(field, (margin, margin), field)
             return True
         except Exception:
             logger.debug("lab field image failed: %s", path, exc_info=True)
