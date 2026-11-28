@@ -23,7 +23,7 @@ from typing import Any
 
 from PIL import Image, ImageDraw, ImageFilter, ImageFont
 
-from app.artifact_hunt import _cover_crop, _load_location_thumb, _paste_circle, _paste_rounded
+from app.artifact_hunt import _load_location_thumb, _paste_circle, _paste_rounded
 from app.combat_loot import grant_combat_loot
 from app.death_flavor import encounter_phrase_for_kind, killer_label_for_kind
 from app.enemy_hud import EnemyHudSlot, default_hp_for_kind, draw_enemy_hud
@@ -233,27 +233,26 @@ def _paste_lab_field_background(
     *,
     margin: int,
     grid_px: int,
-    alpha: int = 150,
+    alpha: int = 210,
 ) -> bool:
     """Фон поля уровня: своя карта лаборатории, иначе фото локации.
 
-    Карту вписываем так же, как фото локации (``paste_location_field_photo``):
-    заполняем квадрат поля целиком (cover), а не оставляем чёрные полосы по
-    краям. Иначе вертикальные карты выглядят «съехавшими» и поле кажется
-    обрезанным.
+    Карту растягиваем ровно на всё поле (``grid_px × grid_px``), а не вписываем
+    с полосами: маска ходьбы размечена по этой же квадратной сетке 9×9, поэтому
+    клетки пола совпадают с картой. Карта светлее, чем раньше, — поле читается.
     """
     path = LAB_LEVEL_FIELD_IMAGES.get((str(session.lab_id), int(session.level)))
     if path is not None and path.is_file():
         try:
             img = Image.open(path).convert("RGBA")
-            field = _cover_crop(img, grid_px, grid_px)
-            field.putalpha(alpha)
-            canvas.paste(field, (margin, margin), field)
+            img = img.resize((grid_px, grid_px), Image.Resampling.LANCZOS)
+            img.putalpha(alpha)
+            canvas.paste(img, (margin, margin), img)
             return True
         except Exception:
             logger.debug("lab field image failed: %s", path, exc_info=True)
     return paste_location_field_photo(
-        canvas, session.location, margin=margin, grid_px=grid_px, alpha=alpha
+        canvas, session.location, margin=margin, grid_px=grid_px, alpha=150
     )
 
 # Общие вступления (Предел-1); у Предел-2/3 свои — LEVEL_INTROS_LIMIT2/3 в LAB_DEFS.
@@ -628,23 +627,88 @@ LAB_DEFS["limit2"] = _lab_variant(
 _l2 = LAB_DEFS["limit2"]
 _l2["notes"] = dict(NOTE_LIMIT2_DOCS)
 
-# Уровень 1: вместо охраны Монолита — семь зомбированных (HP 70), сбились кучкой в углу.
+# Уровень 1: вместо охраны Монолита — семь зомбированных (HP 70), сбились кучкой
+# в круглом зале слева. Ходьба размечена по реальному полу карты (сетка 9×9,
+# карта растянута в квадрат поля): центральный коридор X=5, верхние комнаты,
+# круглый зал слева и комнаты справа. Чёрный фон карты в проходимые клетки
+# больше не попадает.
+_l2["levels"][1]["walkable"] = [
+    (3, 0), (4, 0), (5, 0),
+    (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 1),
+    (4, 2), (5, 2), (6, 2),
+    (4, 3), (5, 3), (6, 3),
+    (4, 4), (5, 4), (6, 4), (7, 4),
+    (0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 5), (6, 5), (7, 5), (8, 5),
+    (0, 6), (1, 6), (2, 6), (3, 6), (4, 6), (5, 6), (6, 6), (7, 6), (8, 6),
+    (1, 7), (4, 7), (5, 7), (6, 7), (7, 7),
+    (5, 8),
+]
+_l2["levels"][1]["room_cells"] = {
+    # Круглый зал слева — комната с зомби и ключ-картой.
+    "left_hostile": [
+        (0, 5), (1, 5), (2, 5), (3, 5),
+        (0, 6), (1, 6), (2, 6), (3, 6),
+        (1, 7),
+    ],
+    # Верхняя левая комната со стеллажами (заперта до ключ-карты).
+    "left_loot": [(2, 1), (3, 1), (3, 0)],
+    # Верхняя правая комната с синими контейнерами (заперта до ключ-карты).
+    "right_loot": [(6, 1), (7, 1), (6, 2)],
+    # Правые комнаты с кроватями (заперты до ключ-карты).
+    "right_empty": [
+        (7, 4), (6, 5), (7, 5), (8, 5),
+        (6, 6), (7, 6), (8, 6), (7, 7),
+    ],
+}
+_l2["levels"][1]["spawn"] = (5, 8)
+_l2["levels"][1]["exit_door"] = (5, 0)
+_l2["levels"][1]["cover"] = [(3, 6), (7, 5)]
 _l2["levels"][1]["enemies"] = [
+    {"pos": (0, 5), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
     {"pos": (1, 5), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
     {"pos": (2, 5), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
-    {"pos": (3, 5), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
+    {"pos": (0, 6), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
     {"pos": (1, 6), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
     {"pos": (2, 6), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
-    {"pos": (3, 6), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
-    {"pos": (2, 7), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
+    {"pos": (1, 7), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.1},
 ]
 _l2["levels"][1]["keycard_log"] = (
     "🗝 Ты снял ключ-карту с трупа зомбированного у стены — проход на второй уровень открыт."
 )
-_l2["levels"][1]["note_cells"] = {"2,2": "doc2", "6,2": "doc3"}
+_l2["levels"][1]["note_cells"] = {"2,1": "doc2", "7,1": "doc3"}
+_l2["levels"][1]["loot_cells"] = {
+    "3,1": "medkit",
+    "6,1": "ammo_pack",
+    "6,3": "ammo_rifle",
+    "5,3": "ammo_pack",
+    "7,4": "medkit",
+    "8,6": "ammo_pistol",
+}
 
 # Уровень 2: круглый зал — бюрер 500 HP держит центр, рядом пара зомбированных,
 # по залу разбросан лут, в центре — первый фрагмент «Предела».
+# Ходьба — только внутри овала зала: тёмные углы карты закрыты. Вход снизу
+# (4,8), дверь наверх (4,0) — через центральный подъём и площадку реактора.
+_l2_oval_rows = {
+    0: range(2, 7),
+    1: range(1, 8),
+    2: range(0, 9),
+    3: range(0, 9),
+    4: range(0, 9),
+    5: range(0, 9),
+    6: range(0, 9),
+    7: range(1, 8),
+    8: range(2, 7),
+}
+_l2["levels"][2]["walkable"] = [
+    (x, y) for y, xs in _l2_oval_rows.items() for x in xs
+]
+_l2["levels"][2]["room_cells"] = {
+    "colony_hall": [(x, y) for y in range(1, 8) for x in range(1, 8)],
+}
+_l2["levels"][2]["spawn"] = (4, 8)
+_l2["levels"][2]["exit_door"] = (4, 0)
+_l2["levels"][2]["cover"] = []
 _l2["levels"][2]["enemies"] = [
     {"pos": (4, 2), "type": "mutant", "kind": "burer", "hp": 500, "damage_mult": 1.5},
     {"pos": (2, 5), "type": "mutant", "kind": "zombie", "hp": 70, "damage_mult": 1.0},
@@ -1049,6 +1113,18 @@ def _is_walkable(session: LabSession, cell: tuple[int, int]) -> bool:
     return True
 
 
+def _blocked_field_cells(session: LabSession) -> set[tuple[int, int]]:
+    """Клетки вне проходимого поля (стены/фон карты) — враги туда не ходят."""
+    if session.stage == "ambush_combat":
+        return set()
+    return {
+        (x, y)
+        for x in range(session.grid)
+        for y in range(session.grid)
+        if not _is_walkable(session, (x, y))
+    }
+
+
 def _locked_room_at(
     session: LabSession, cfg: dict[str, Any], cell: tuple[int, int]
 ) -> str | None:
@@ -1347,7 +1423,7 @@ def _mutant_step(
     candidates = [
         cell
         for cell in mutant_hostile_move_candidates(kind, pos, session.grid)
-        if cell not in occupied and cell not in player_cells
+        if cell not in occupied and cell not in player_cells and _is_walkable(session, cell)
     ]
     step = mutant_pick_move_step(session, kind, pos, target, candidates)
     if step is None or step == pos:
@@ -1387,7 +1463,7 @@ def _npc_step(
         pos,
         player_pos,
         grid=session.grid,
-        blocked=occupied,
+        blocked=set(occupied) | _blocked_field_cells(session),
         forbidden=player_cells,
     )
 
@@ -2236,6 +2312,26 @@ def _apply_lab_fog(canvas: Image.Image, *, margin: int, grid_px: int, seed: int 
     canvas.alpha_composite(fog, (margin, margin))
 
 
+def _draw_cell_label(
+    canvas: Image.Image,
+    draw: ImageDraw.ImageDraw,
+    *,
+    left: int,
+    top: int,
+    cell: int,
+    text: str,
+    font: ImageFont.ImageFont,
+    color: tuple[int, int, int],
+) -> None:
+    """Подпись клетки на тёмной плашке — читается и на светлой карте."""
+    width = int(draw.textlength(text, font=font))
+    x = left + 5
+    y = top + cell - 18
+    chip = Image.new("RGBA", (width + 8, 15), (8, 12, 16, 185))
+    canvas.alpha_composite(chip, (x, y))
+    draw.text((x + 4, y + 1), text, fill=color, font=font)
+
+
 def render_lab_frame(
     storage: Storage,
     session: LabSession,
@@ -2243,7 +2339,7 @@ def render_lab_frame(
     *,
     rating_points: int = 0,
 ) -> bytes:
-    cell = 60 if session.grid >= 9 else 80
+    cell = 72 if session.grid >= 9 else 80
     grid = session.grid
     grid_px = grid * cell
     margin = 16
@@ -2259,7 +2355,7 @@ def render_lab_frame(
     has_photo = _paste_lab_field_background(canvas, session, margin=margin, grid_px=grid_px)
 
     walkable = _level_walkable(session)
-    wall = (34, 32, 32)
+    wall = (24, 25, 27)
     floor_tone = (62, 66, 70)
     room_tint = {
         "hostile": (92, 52, 52),
@@ -2292,7 +2388,7 @@ def render_lab_frame(
                     break
             fill = tuple(int(v) for v in tone)
             if has_photo:
-                overlay = Image.new("RGBA", (cell, cell), (10, 12, 14, 60))
+                overlay = Image.new("RGBA", (cell, cell), (10, 12, 14, 25))
                 canvas.alpha_composite(overlay, (left, top))
             else:
                 draw.rectangle((left, top, left + cell - 1, top + cell - 1), fill=fill)
@@ -2317,7 +2413,7 @@ def render_lab_frame(
         _apply_lab_fog(canvas, margin=margin, grid_px=grid_px, seed=int(session.turn_seq))
 
     # Спецклетки: лут/записка/дверь.
-    small = _load_font(10)
+    small = _load_font(12)
     cfg = _lab_level_cfg(session.lab_id, session.level) if session.stage != "ambush_combat" else None
     if cfg is not None:
         loot_map = cfg.get("loot_cells") or {}
@@ -2335,7 +2431,10 @@ def render_lab_frame(
                 outline=(80, 220, 90),
                 width=2,
             )
-            draw.text((left + 6, top + cell - 14), "ЛУТ", fill=(140, 230, 150), font=small)
+            _draw_cell_label(
+                canvas, draw, left=left, top=top, cell=cell,
+                text="ЛУТ", font=small, color=(140, 230, 150),
+            )
         note_map = cfg.get("note_cells") or {}
         for key, trigger in note_map.items():
             if session.collected.get(str(trigger)):
@@ -2351,7 +2450,10 @@ def render_lab_frame(
                 outline=(215, 225, 240),
                 width=2,
             )
-            draw.text((left + 6, top + cell - 14), "ЗАПИСЬ", fill=(225, 235, 250), font=small)
+            _draw_cell_label(
+                canvas, draw, left=left, top=top, cell=cell,
+                text="ЗАПИСЬ", font=small, color=(225, 235, 250),
+            )
         door = tuple(cfg.get("exit_door") or (4, 0))
         dx, dy = int(door[0]), int(door[1])
         left = margin + dx * cell
@@ -2361,7 +2463,10 @@ def render_lab_frame(
             outline=(80, 190, 230),
             width=3,
         )
-        draw.text((left + 5, top + cell - 14), "ДВЕРЬ", fill=(120, 210, 240), font=small)
+        _draw_cell_label(
+            canvas, draw, left=left, top=top, cell=cell,
+            text="ДВЕРЬ", font=small, color=(120, 210, 240),
+        )
 
     # Плашка врагов (живое HP).
     enemy_slots: list[EnemyHudSlot] = []
