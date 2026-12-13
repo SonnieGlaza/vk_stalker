@@ -242,6 +242,13 @@ def abandon_lair_hunt(storage: Storage, telegram_id: int) -> ActionResult:
 def _finish_lair_success(storage: Storage, telegram_id: int, session: LairSession) -> ActionResult:
     _clear_session(storage, telegram_id)
     reward = random.randint(LAIR_REWARD_MIN_RU, LAIR_REWARD_MAX_RU)
+    try:
+        from app.artifact_features import scaled_artifact_income_mult
+        _player = storage.get_character(telegram_id, refresh_energy=False)
+        if _player is not None:
+            reward = max(1, int(round(reward * scaled_artifact_income_mult(_player))))
+    except Exception:
+        pass
     storage.change_money(telegram_id, reward)
     _add_rating(storage, telegram_id, LAIR_REWARD_RATING)
     storage.add_player_stat(telegram_id, "money_earned", reward)
