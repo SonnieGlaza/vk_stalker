@@ -584,6 +584,13 @@ ITEM_LABELS = {
     "artifact_junk_stone": "Аномальный камень",
     "artifact_junk_fog": "Сгусток тумана",
     "artifact_junk_splinter": "Осколок",
+    "part_barrel": "Ствол",
+    "part_receiver": "Затворная группа",
+    "part_stock": "Приклад",
+    "part_trigger": "Спусковой механизм",
+    "part_frame": "Каркас брони",
+    "part_plates": "Бронеплиты",
+    "part_filter": "Фильтр дыхания",
     "mutant_tail": "Хвост мутанта",
     "mutant_claw": "Коготь мутанта",
     "mutant_fang": "Клык мутанта",
@@ -710,10 +717,10 @@ ARTIFACT_SEARCH_ENERGY_COST = 10
 ARTIFACT_EQUIP_BONUSES: dict[str, dict[str, int]] = {
     "Артефакт Зоны": {"power": 2, "hp": 0},
     "Артефакт": {"power": 2, "hp": 0},  # старые сейвы
-    "Арт «Сила»": {"power": 1, "hp": 0},
-    "Арт «Живучесть»": {"power": 1, "hp": 10},
-    "Арт «Антирад»": {"power": 2, "hp": 0},
-    "Артефакт «Предел»": {"power": 0, "hp": 20},
+    "Арт «Сила»": {"power": 1, "hp": 0, "loot_chance": 6},
+    "Арт «Живучесть»": {"power": 1, "hp": 10, "income": 5},
+    "Арт «Антирад»": {"power": 2, "hp": 0, "loot_chance": 4},
+    "Артефакт «Предел»": {"power": 0, "hp": 20, "income": 8},
 }
 ARTIFACT_ENERGY_REGEN_NAMES = frozenset({"Артефакт Зоны", "Артефакт"})
 # Пассивная очистка радиации (−1 раз в N минут), пока арт экипирован.
@@ -4431,7 +4438,13 @@ def apply_contract_mission_success(
         label = TRANSPORT_QUEST_REWARD_LABELS.get(arrived_transport, arrived_transport)
         transport_note = f" ×{transport_mult:g} {label}"
         storage.consume_last_arrival_transport(telegram_id)
-    reward = max(1, int(round(base_reward * ru_mult)))
+    income_mult = 1.0
+    try:
+        from app.artifact_features import scaled_artifact_income_mult
+        income_mult = scaled_artifact_income_mult(updated)
+    except Exception:
+        income_mult = 1.0
+    reward = max(1, int(round(base_reward * ru_mult * income_mult)))
     storage.change_money(telegram_id, reward)
     _add_rating(storage, telegram_id, rating_success)
     storage.add_player_stat(telegram_id, "quests_completed", 1)
@@ -5992,14 +6005,36 @@ def _artifact_bonus_short(artifact_name: str) -> str:
             f"+{power} сила, −{ARTIFACT_RAD_CLEANSE_AMOUNT} рад./"
             f"{ARTIFACT_RAD_CLEANSE_INTERVAL_MINUTES} мин"
         )
-    bonus = ARTIFACT_EQUIP_BONUSES.get(artifact_name, {})
+    try:
+        from app.artifact_features import artifact_bonus_entry
+        bonus = artifact_bonus_entry(artifact_name)
+    except Exception:
+        bonus = ARTIFACT_EQUIP_BONUSES.get(artifact_name, {})
+    parts: list[str] = []
     power = int(bonus.get("power", 0))
     hp = int(bonus.get("hp", 0))
-    parts: list[str] = []
+    armor = int(bonus.get("armor", 0))
+    loot = int(bonus.get("loot_chance", 0))
+    income = int(bonus.get("income", 0))
+    energy_regen = int(bonus.get("energy_regen", 0))
+    hp_regen = int(bonus.get("hp_regen", 0))
+    cleanse = int(bonus.get("cleanse_power", 0))
     if power:
         parts.append(f"+{power} сила")
     if hp:
         parts.append(f"+{hp} HP")
+    if armor:
+        parts.append(f"+{armor} защита")
+    if loot:
+        parts.append(f"+{loot}% лут")
+    if income:
+        parts.append(f"+{income}% доход")
+    if energy_regen:
+        parts.append(f"+{energy_regen}% энергия")
+    if hp_regen:
+        parts.append(f"+{hp_regen} HP/мин")
+    if cleanse:
+        parts.append(f"очистка рад. {cleanse}")
     return ", ".join(parts) if parts else "без бонуса"
 
 
