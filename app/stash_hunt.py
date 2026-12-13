@@ -39,6 +39,15 @@ from app.game_logic import (
     travel_block_text,
 )
 from app.storage import Storage
+from app.ruins_config import (
+    roll_ruin_loot,
+    ruin_ambush_range,
+    ruin_mutant_count,
+    ruin_mutant_damage_mult,
+    roll_ruin_mutant,
+    ruin_mutants_visible,
+    ruin_stash_count,
+)
 
 
 STASH_META_PREFIX = "stash_hunt:"
@@ -48,6 +57,7 @@ STASH_RAD_EVERY_STEPS = 3
 STASH_RAD_PER_TICK = 1
 STASH_MINUTE_MOVES = 10
 STASH_RAD_PER_MINUTE = 5
+STASH_VISION_RADIUS = 3
 STASH_AMBUSH_CHANCE_MIN = 2
 STASH_AMBUSH_CHANCE_MAX = 5
 STASH_COORDINATE_PRICE = 3500
@@ -109,6 +119,9 @@ class StashSession:
     found: bool = False
     source: str = "found"
     mutants: list[tuple[int, int]] = field(default_factory=list)
+    mutant_data: dict[str, dict] = field(default_factory=dict)
+    mutants_visible: bool = True
+    combat: dict | None = None
 
     @property
     def stash_count(self) -> int:
@@ -132,6 +145,9 @@ class StashSession:
             "found": self.found,
             "source": self.source,
             "mutants": [list(m) for m in self.mutants],
+            "mutant_data": {k: dict(v) for k, v in self.mutant_data.items()},
+            "mutants_visible": bool(self.mutants_visible),
+            "combat": dict(self.combat) if self.combat else None,
         }
 
     @classmethod
@@ -162,6 +178,9 @@ class StashSession:
             found=bool(raw.get("found")),
             source=str(raw.get("source") or "found"),
             mutants=[(int(m[0]), int(m[1])) for m in raw_mutants if len(m) >= 2],
+            mutant_data={str(k): dict(v) for k, v in (raw.get("mutant_data") or {}).items() if isinstance(v, dict)},
+            mutants_visible=bool(raw.get("mutants_visible", True)),
+            combat=dict(raw["combat"]) if isinstance(raw.get("combat"), dict) else None,
         )
 
 
@@ -207,7 +226,7 @@ def _build_stash_session(character: Any, source: str) -> StashSession:
     player = _random_free_cell(grid, forbidden)
     forbidden.add(player)
     # На карте 3–4 тайника — собери все, чтобы завершить поиск.
-    stash_count = random.randint(3, 4)
+    stash_count = ruin_stash_count(character.location)
     stashes: list[tuple[int, int]] = []
     for _ in range(stash_count):
         stash = _random_free_cell(grid, forbidden)
@@ -219,13 +238,15 @@ def _build_stash_session(character: Any, source: str) -> StashSession:
         forbidden.add(stash)
     # Мутанты на поле: 50% — один, 25% — двое (остальное — никого).
     mutants: list[tuple[int, int]] = []
-    roll = random.random()
-    mutant_count = 2 if roll < 0.25 else (1 if roll < 0.75 else 0)
+    mutant_data: dict[str, dict] = {}
+    mutants_visible = ruin_mutants_visible(character.location)
+    mutant_count = ruin_mutant_count(character.location)
     for _ in range(mutant_count):
         cell = _random_free_cell(grid, forbidden)
         if cell == player or cell in stashes:
             continue
         mutants.append(cell)
+        mutant_data[f"{cell[0]},{cell[1]}"] = roll_ruin_mutant(character.location)
         forbidden.add(cell)
     return StashSession(
         location=character.location,
@@ -237,6 +258,8 @@ def _build_stash_session(character: Any, source: str) -> StashSession:
         rad_gained=0,
         source=source,
         mutants=mutants,
+        mutant_data=mutant_data,
+        mutants_visible=mutants_visible,
     )
 
 
@@ -329,6 +352,20 @@ def _roll_stash_loot(storage: Storage, telegram_id: int, location: str) -> list[
     Количество обычно 1; стройматериалы выпадают всегда, 1–3 шт. за обыск.
     """
     from app.faction_buildings import MATERIALS_ITEM_KEY
+    loot_bonus = 0.0
+    try:
+        from app.artifact_features import scaled_artifact_loot_bonus
+        player = storage.get_character(telegram_id, refresh_energy=False)
+        if player is not None:
+            loot_bonus = scaled_artifact_loot_bonus(player)
+    except Exception:
+        loot_bonus = 0.0
+    profile_loot = roll_ruin_loot(location, loot_bonus)
+    if profile_loot:
+        profile_loot.append((MATERIALS_ITEM_KEY, random.randint(1, 3)))
+        if random.random() * 100 < STASH_INTEL_DIARY_CHANCE:
+            profile_loot.append(("intel_diary", 1))
+        return profile_loot
 
     loot: list[tuple[str, int]] = []
     if random.random() * 100 < STASH_CONSUMABLE_DROP_CHANCE:
@@ -386,7 +423,8 @@ def _finish_stash_success(
 
 
 def _try_ambush(storage: Storage, telegram_id: int, location: str) -> dict[str, Any] | None:
-    chance = random.randint(STASH_AMBUSH_CHANCE_MIN, STASH_AMBUSH_CHANCE_MAX)
+    lo, hi = ruin_ambush_range(location)
+    chance = random.randint(lo, hi)
     if random.random() * 100 >= chance:
         return None
     first = random.choice(AMBUSH_TYPES)
@@ -411,6 +449,7 @@ def _try_ambush(storage: Storage, telegram_id: int, location: str) -> dict[str, 
     damage = max(10, _roll(first[2]))
     if second is not None:
         damage = max(10, damage + _roll(second[2]))
+    damage = max(10, int(round(damage * ruin_mutant_damage_mult(location))))
     name = f"{first[0]} и {second[0]}" if second is not None else first[0]
     short = f"{first[1]} и {second[1]}" if second is not None else first[1]
     storage.change_health(telegram_id, -damage)
@@ -472,43 +511,21 @@ def move_stash_hunt(storage: Storage, telegram_id: int, direction: str) -> Actio
         session.rad_gained += rad_add
 
     # Клетка с мутантом: урон по засаде, мутант исчезает после встречи.
+    key = f"{nx},{ny}"
     if (nx, ny) in session.mutants:
-        session.mutants = [m for m in session.mutants if m != (nx, ny)]
-        encounter = random.choice(AMBUSH_TYPES)
-        player = storage.get_character(telegram_id, refresh_energy=False) or player
-        player_power = max(1, int(player.gear_power))
-
-        def _roll(power: int) -> int:
-            if player_power >= power * 2:
-                return random.randint(3, 8)
-            if player_power >= power:
-                return random.randint(8, 18)
-            return random.randint(15, 30)
-
-        dmg = max(10, _roll(encounter[2]))
-        storage.change_health(telegram_id, -dmg)
-        updated = storage.get_character(telegram_id, refresh_energy=False)
-        if updated is not None and updated.health <= 0:
-            clear_stash_session(storage, telegram_id)
-            return ActionResult(
-                False,
-                f"{encounter[0]} набросились: −{dmg} HP. Ты погиб.",
-                payload={"stash_active": False, "stash_dead": True},
-            )
+        mdata = dict(session.mutant_data.get(key) or roll_ruin_mutant(session.location))
+        session.player = (nx - delta[0], ny - delta[1])
+        session.combat = {
+            "key": key, "mx": nx, "my": ny,
+            "name": str(mdata.get("name") or "Мутант"),
+            "kind": str(mdata.get("kind") or "blind_dog"),
+            "hp": int(mdata.get("hp") or 1),
+            "max_hp": int(mdata.get("max_hp") or mdata.get("hp") or 1),
+            "damage": int(mdata.get("damage") or 8),
+        }
         save_stash_session(storage, telegram_id, session)
-        player = storage.get_character(telegram_id, refresh_energy=False) or player
         image = render_stash_for_player(storage, telegram_id, session, player)
-        return ActionResult(
-            True,
-            f"⚔ {encounter[0]} охраняли эту клетку! −{dmg} HP.",
-            payload={
-                "stash_image": image,
-                "stash_active": True,
-                "caption": stash_status_caption(session, player),
-                "move_note": f"⚔ {encounter[0]} атаковали: −{dmg} HP. Мутант повержен.",
-            },
-        )
-
+        return ActionResult(True, f"На тебя выскочил {session.combat['name']} ({session.combat['hp']} HP)!", payload={"stash_image": image, "stash_active": True, "stash_combat": True, "caption": stash_status_caption(session, player), "move_note": f"Бой! {session.combat['name']}: {session.combat['hp']} HP. Бей или отступай."})
     ambush = _try_ambush(storage, telegram_id, session.location)
     if ambush is not None and not ambush["survived"]:
         clear_stash_session(storage, telegram_id)
@@ -620,6 +637,68 @@ def move_stash_hunt(storage: Storage, telegram_id: int, direction: str) -> Actio
     )
 
 
+def stash_combat_action(storage: Storage, telegram_id: int, action: str) -> ActionResult:
+    session = get_stash_session(storage, telegram_id)
+    if session is None or not session.combat:
+        return ActionResult(False, "Сейчас нет боя.")
+    player = storage.get_character(telegram_id, refresh_energy=False)
+    if player is None:
+        return ActionResult(False, "Персонаж не найден.")
+    combat = dict(session.combat)
+    mname = str(combat.get("name") or "Мутант")
+    mhp = int(combat.get("hp") or 1)
+    mdamage = max(1, int(combat.get("damage") or 8))
+    player_power = max(1, int(player.gear_power))
+    if action == "flee":
+        session.combat = None
+        save_stash_session(storage, telegram_id, session)
+        image = render_stash_for_player(storage, telegram_id, session, player)
+        return ActionResult(True, f"Ты отступил от {mname}.", payload={"stash_image": image, "stash_active": True, "caption": stash_status_caption(session, player), "move_note": f"Ты отошёл от {mname}."})
+    if action not in ("fast", "strong"):
+        return ActionResult(False, "Неизвестное действие в бою.")
+    if action == "fast":
+        hit = random.random() >= 0.30
+        dmg_to_mut = max(3, int(player_power * 1.2)) if hit else 0
+        note = "быстрый удар"
+    else:
+        hit = True
+        dmg_to_mut = max(8, int(player_power * 2.2))
+        note = "сильный удар"
+    mhp = max(0, mhp - dmg_to_mut)
+    if mhp <= 0:
+        key = str(combat.get("key") or "")
+        session.mutants = [m for m in session.mutants if (str(m[0]) + "," + str(m[1])) != key]
+        session.mutant_data.pop(key, None)
+        session.combat = None
+        loot_text = ""
+        if action == "fast":
+            loot = roll_ruin_loot(session.location)
+            if loot:
+                labels = []
+                for _k, _qty in loot:
+                    storage.add_item(telegram_id, _k, _qty)
+                    labels.append(f"{ITEM_LABELS.get(_k, _k)} x{_qty}")
+                loot_text = " Трофей: " + ", ".join(labels) + "."
+        save_stash_session(storage, telegram_id, session)
+        image = render_stash_for_player(storage, telegram_id, session, player)
+        return ActionResult(True, f"Ты прикончил {mname} ({note}).{loot_text}", payload={"stash_image": image, "stash_active": True, "caption": stash_status_caption(session, player), "move_note": f"{mname} повержен.{loot_text}"})
+    storage.change_health(telegram_id, -mdamage)
+    updated = storage.get_character(telegram_id, refresh_energy=False)
+    if updated is not None and updated.health <= 0:
+        clear_stash_session(storage, telegram_id)
+        return ActionResult(False, f"{mname} добил тебя: -{mdamage} HP. Ты погиб.", payload={"stash_active": False, "stash_dead": True})
+    combat["hp"] = mhp
+    session.combat = combat
+    key = str(combat.get("key") or "")
+    md = dict(session.mutant_data.get(key) or {})
+    md["hp"] = mhp
+    session.mutant_data[key] = md
+    save_stash_session(storage, telegram_id, session)
+    image = render_stash_for_player(storage, telegram_id, session, player)
+    miss = "" if hit else " (промах!)"
+    return ActionResult(True, f"{note}{miss}: {mname} — {mhp} HP. Он бьёт: -{mdamage} HP.", payload={"stash_image": image, "stash_active": True, "stash_combat": True, "caption": stash_status_caption(session, player), "move_note": f"{note}{miss}: {mname} — {mhp} HP. -{mdamage} HP тебе."})
+
+
 def render_stash_for_player(
     storage: Storage,
     telegram_id: int,
@@ -696,6 +775,8 @@ def render_stash_frame(
     # Вместо абстрактных маркеров — ящики у каждого тайника (декор + ориентир).
     crate_color = (176, 140, 80)
     for sx, sy in remaining:
+        if _chebyshev(session.player, (sx, sy)) > STASH_VISION_RADIUS:
+            continue
         scx = margin + sx * cell + cell // 2
         scy = margin + sy * cell + cell // 2
         for off_x, off_y in ((-1, 0), (0, 1)):
@@ -734,10 +815,15 @@ def render_stash_frame(
     # Мутанты на поле: красная точка-индикатор (если спрайт недоступен).
     from app.mutant_assets import load_mutant_grid_sprite
 
-    for mx, my in getattr(session, "mutants", []):
+    _mut_visible = bool(getattr(session, "mutants_visible", True))
+    _mdata = getattr(session, "mutant_data", {}) or {}
+    _mut_positions = getattr(session, "mutants", []) if _mut_visible else []
+    for mx, my in _mut_positions:
         mcx = margin + mx * cell + cell // 2
         mcy = margin + my * cell + cell // 2
-        sprite = load_mutant_grid_sprite("blind_dog")
+        _mkey = str(mx) + "," + str(my)
+        _kind = str((_mdata.get(_mkey) or {}).get("kind") or "blind_dog")
+        sprite = load_mutant_grid_sprite(_kind)
         if sprite is not None:
             from io import BytesIO as _Bio
 
