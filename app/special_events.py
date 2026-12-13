@@ -266,6 +266,7 @@ def _build_heli_crash(location: str, now: datetime) -> dict[str, Any]:
         "call_text": (
             f"Приём всем! Военная вертушка рухнула на «{location}». "
             "В обломках может быть ценный хабар, но охрана ещё жива — стычка неизбежна. "
+            "Говорят, в грузе было что-то важное для закрытых лабораторий... "
             f"Окно ~{SPECIAL_EVENT_DURATION_MINUTES} мин."
         ),
         "started_at": now.isoformat(),
@@ -791,6 +792,19 @@ def join_special_event(storage: Storage, telegram_id: int) -> ActionResult:
     return ActionResult(False, "Неизвестный тип события.")
 
 
+def _try_drop_predel3_key(storage: Storage) -> bool:
+    """Выдаёт ключ-карту Предела-3 не более 2 раз за сутки (UTC)."""
+    today = _utc_now().strftime("%Y-%m-%d")
+    raw = storage.get_meta("special_event:predel3_key_day") or ""
+    day, _, cnt_raw = raw.partition(":")
+    try:
+        cnt = int(cnt_raw) if day == today else 0
+    except ValueError:
+        cnt = 0
+    if cnt >= 2:
+        return False
+    storage.set_meta("special_event:predel3_key_day", f"{today}:{cnt + 1}")
+    return True
 def complete_special_event_objective(
     storage: Storage,
     telegram_id: int,
@@ -813,7 +827,11 @@ def complete_special_event_objective(
         _save_event(storage, event)
         storage.change_money(telegram_id, 800)
         storage.add_item(telegram_id, "ammo_pack", 1)
-        return "С обломков: +800 RU и патроны."
+        key_note = ""
+        if _try_drop_predel3_key(storage):
+            storage.add_item(telegram_id, "predel3_key", 1)
+            key_note = " А ещё из обломков вертолёта достали Ключ-карту Предела-3."
+        return "С обломков: +800 RU и патроны." + key_note
 
     if kind == "anomaly_storm" and "шторме" in title_l:
         if event.get("passages_open"):

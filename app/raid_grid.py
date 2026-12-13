@@ -21,6 +21,8 @@ from app.game_logic import (
     RATING_REWARD,
     RAID_ARTIFACT_DROP_CHANCE,
     RAID_ARTIFACT_MIN_ENEMY_POWER,
+    RAID_DEPOT_PERSONAL_PAY,
+    RAID_LAIR_PERSONAL_PAY,
     _add_rating,
     _apply_durability_decay,
     _maybe_drop_stash,
@@ -785,6 +787,16 @@ def _finalize_lair_success(storage: Storage, session: RaidGridSession) -> Action
             )
             artifacts_given += 1
         _maybe_drop_stash(storage, pid)
+        raid_pay = RAID_LAIR_PERSONAL_PAY
+        try:
+            from app.artifact_features import scaled_artifact_income_mult
+            _rp = storage.get_character(pid, refresh_energy=False)
+            if _rp is not None:
+                raid_pay = max(1, int(round(raid_pay * scaled_artifact_income_mult(_rp))))
+        except Exception:
+            pass
+        storage.change_money(pid, raid_pay)
+        storage.add_player_stat(pid, "money_earned", raid_pay)
         _add_rating(storage, pid, RATING_REWARD["raid_success"])
         storage.add_player_stat(pid, "raids_completed", 1)
         _progress_and_unlock_achievements(storage, pid)
@@ -855,6 +867,16 @@ def _finalize_depot_success(storage: Storage, session: RaidGridSession) -> Actio
         if session.hp.get(str(pid), 0) <= 0:
             continue
         _apply_durability_decay(storage, pid, weapon_loss=5, armor_loss=4)
+        raid_pay = RAID_DEPOT_PERSONAL_PAY
+        try:
+            from app.artifact_features import scaled_artifact_income_mult
+            _rp = storage.get_character(pid, refresh_energy=False)
+            if _rp is not None:
+                raid_pay = max(1, int(round(raid_pay * scaled_artifact_income_mult(_rp))))
+        except Exception:
+            pass
+        storage.change_money(pid, raid_pay)
+        storage.add_player_stat(pid, "money_earned", raid_pay)
         _add_rating(storage, pid, RATING_REWARD["depot_raid_success"])
         storage.add_player_stat(pid, "raids_completed", 1)
         _progress_and_unlock_achievements(storage, pid)

@@ -224,6 +224,7 @@ SHOP_ITEMS: dict[str, dict[str, int | str]] = {
     "ammo_rifle": {"name": "Патроны (винтовочные)", "buy_price": 120, "sell_price": 48},
     "ammo_gauss": {"name": "Элементы для гаусса", "buy_price": 300, "sell_price": 120},
     "ammo_pack": {"name": "Патроны", "buy_price": 53, "sell_price": 24},
+    "predel3_key": {"name": "Ключ-карта Предела-3", "buy_price": 0, "sell_price": 0},
     "artifact": {"name": "Артефакт Зоны", "buy_price": 0, "sell_price": 5000},
     "artifact_power": {"name": "Арт «Сила»", "buy_price": 0, "sell_price": 1100},
     "artifact_vitality": {"name": "Арт «Живучесть»", "buy_price": 0, "sell_price": 1100},
@@ -571,6 +572,7 @@ ITEM_LABELS = {
     "ammo_rifle": "Патроны (винтовочные)",
     "ammo_gauss": "Элементы для гаусса",
     "ammo_pack": "Патроны",
+    "predel3_key": "Ключ-карта Предела-3",
     "artifact": "Артефакт Зоны",
     "artifact_power": "Арт «Сила»",
     "artifact_vitality": "Арт «Живучесть»",
@@ -1508,6 +1510,8 @@ QUEST_FAIL_PENALTY_RANGE: dict[str, tuple[int, int]] = {
 
 RAID_ARTIFACT_MIN_ENEMY_POWER = 35
 RAID_ARTIFACT_DROP_CHANCE = 5  # % шанс арта участнику при успехе (NPC ≥ порога)
+RAID_LAIR_PERSONAL_PAY = 120
+RAID_DEPOT_PERSONAL_PAY = 90
 WAR_MIN_FACTION_MEMBERS = 3
 MAX_FACTION_ALLIANCES = 2
 

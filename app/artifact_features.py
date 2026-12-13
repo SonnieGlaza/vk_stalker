@@ -25,14 +25,14 @@ ARTIFACT_EXTENDED_INVENTORY_TO_NAME: dict[str, str] = {
 }
 
 ARTIFACT_EXTENDED_BONUSES: dict[str, dict[str, int]] = {
-    "Арт «Жар»": {"power": 2, "hp": 0, "rad_pressure": 3, "cleanse_power": 0},
-    "Арт «Кровь»": {"power": 1, "hp": 5, "rad_pressure": 2, "cleanse_power": 0},
-    "Арт «Антирад»": {"power": 2, "hp": 0, "rad_pressure": 0, "cleanse_power": 5},
-    "Артефакт Зоны": {"power": 2, "hp": 0, "rad_pressure": 1, "cleanse_power": 0},
-    "Артефакт": {"power": 2, "hp": 0, "rad_pressure": 1, "cleanse_power": 0},
-    "Арт «Сила»": {"power": 1, "hp": 0, "rad_pressure": 1, "cleanse_power": 0},
-    "Арт «Живучесть»": {"power": 1, "hp": 10, "rad_pressure": 0, "cleanse_power": 0},
-    "Арт «Кристалл»": {"power": 1, "hp": 0, "rad_pressure": 0, "cleanse_power": 3},
+"Арт «Жар»": {"power": 2, "hp": 0, "rad_pressure": 3, "cleanse_power": 0, "loot_chance": 5},
+"Арт «Кровь»": {"power": 1, "hp": 5, "rad_pressure": 2, "cleanse_power": 0, "income": 6},
+"Арт «Антирад»": {"power": 2, "hp": 0, "rad_pressure": 0, "cleanse_power": 5, "loot_chance": 4},
+"Артефакт Зоны": {"power": 2, "hp": 0, "rad_pressure": 1, "cleanse_power": 0, "income": 3},
+"Артефакт": {"power": 2, "hp": 0, "rad_pressure": 1, "cleanse_power": 0, "income": 3},
+"Арт «Сила»": {"power": 1, "hp": 0, "rad_pressure": 1, "cleanse_power": 0, "loot_chance": 6},
+"Арт «Живучесть»": {"power": 1, "hp": 10, "rad_pressure": 0, "cleanse_power": 0, "income": 5},
+"Арт «Кристалл»": {"power": 1, "hp": 0, "rad_pressure": 0, "cleanse_power": 3, "loot_chance": 7},
     # Финальный артефакт сборки из лаб (Предел-1/2/3). Никогда не чинится —
     # см. ARTIFACT_NO_REPAIR_NAMES и repair_equipped_artifacts.
     "Артефакт «Предел»": {
@@ -337,8 +337,7 @@ def build_predel_assembly_hint(storage: Storage, telegram_id: int) -> str:
     have = [key for key in PREDEL_PART_KEYS if int(player.inventory.get(key, 0)) >= 1]
     if not have:
         return ""
-    parts_text = ', '.join(gl.ITEM_LABELS.get(k, k) for k in have)
-    lines = [f"🧩 Части «Предела»: {len(have)}/3 ({parts_text})."]
+    lines = [f"🧩 Части «Предела»: {len(have)}/3 ({", ".join(gl.ITEM_LABELS.get(k, k) for k in have)})."]
     if len(have) == 3:
         lines.append("Можно собрать «Артефакт «Предел»» — жми кнопку сборки.")
     else:
@@ -627,6 +626,36 @@ def scaled_artifact_hp_regen_per_minute(character: Character) -> float:
         if hp_regen:
             total += hp_regen * wear_multiplier(get_artifact_wear(character, slot_key)) / 60.0
     return total
+
+
+def scaled_artifact_loot_bonus(character: Character) -> float:
+    """Суммарный бонус к шансу лута (в процентах) от экипированных артефактов."""
+    gl = _gl()
+    total = 0.0
+    for slot_key in gl.ARTIFACT_EQUIP_SLOT_KEYS:
+        name = str(character.equipment.get(slot_key, "Нет") or "Нет")
+        if not name or name == "Нет":
+            continue
+        stats = artifact_bonus_entry(name)
+        loot = float(stats.get("loot_chance", 0))
+        if loot:
+            total += loot * wear_multiplier(get_artifact_wear(character, slot_key))
+    return total
+
+
+def scaled_artifact_income_mult(character: Character) -> float:
+    """Множитель денежного дохода (>=1.0) от экипированных артефактов."""
+    gl = _gl()
+    total = 0.0
+    for slot_key in gl.ARTIFACT_EQUIP_SLOT_KEYS:
+        name = str(character.equipment.get(slot_key, "Нет") or "Нет")
+        if not name or name == "Нет":
+            continue
+        stats = artifact_bonus_entry(name)
+        inc = float(stats.get("income", 0))
+        if inc:
+            total += inc * wear_multiplier(get_artifact_wear(character, slot_key))
+    return 1.0 + total / 100.0
 
 
 def artifact_psy_resist(character: Character) -> int:

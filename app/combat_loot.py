@@ -25,25 +25,33 @@ NPC_LOOT_TABLE: tuple[tuple[str, int, int], ...] = (
     ("gasoline_can", 3, 1),
     ("antirad", 3, 1),
     ("bread", 3, 1),
+    ("part_barrel", 3, 1),
+    ("part_receiver", 3, 1),
+    ("part_trigger", 2, 1),
+    ("part_stock", 2, 1),
+    ("part_frame", 2, 1),
+    ("part_plates", 2, 1),
+    ("part_filter", 1, 1),
 )
 
 
-def _roll_from_table(table: tuple[tuple[str, int, int], ...]) -> tuple[str, int] | None:
+def _roll_from_table(table: tuple[tuple[str, int, int], ...], bonus_pct: float = 0.0) -> tuple[str, int] | None:
     roll = random.randint(1, 100)
-    acc = 0
+    acc = 0.0
+    mult = 1.0 + max(0.0, bonus_pct) / 100.0
     for item_key, chance, amount in table:
-        acc += chance
+        acc += chance * mult
         if roll <= acc:
             return item_key, amount
     return None
 
 
-def roll_mutant_loot() -> tuple[str, int] | None:
-    return _roll_from_table(MUTANT_LOOT_TABLE)
+def roll_mutant_loot(bonus_pct: float = 0.0) -> tuple[str, int] | None:
+    return _roll_from_table(MUTANT_LOOT_TABLE, bonus_pct)
 
 
-def roll_npc_loot() -> tuple[str, int] | None:
-    return _roll_from_table(NPC_LOOT_TABLE)
+def roll_npc_loot(bonus_pct: float = 0.0) -> tuple[str, int] | None:
+    return _roll_from_table(NPC_LOOT_TABLE, bonus_pct)
 
 
 def grant_combat_loot(
@@ -58,7 +66,15 @@ def grant_combat_loot(
     monolith=True — «труп монолита»: дополнительно дневник и флешка.
     """
     notes: list[str] = []
-    drop = roll_npc_loot() if npc else roll_mutant_loot()
+    loot_bonus = 0.0
+    try:
+        from app.artifact_features import scaled_artifact_loot_bonus
+        _player = storage.get_character(telegram_id, refresh_energy=False)
+        if _player is not None:
+            loot_bonus = scaled_artifact_loot_bonus(_player)
+    except Exception:
+        loot_bonus = 0.0
+    drop = roll_npc_loot(loot_bonus) if npc else roll_mutant_loot(loot_bonus)
     if drop is not None:
         item_key, amount = drop
         if item_key == "diesel_can":

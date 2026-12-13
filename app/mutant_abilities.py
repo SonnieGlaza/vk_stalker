@@ -74,6 +74,13 @@ MUTANT_ABILITIES: dict[str, MutantAbility] = {
 }
 
 
+MUTANT_ABILITIES['poltergeist'] = MutantAbility(
+    'poltergeist',
+    'Телекинез',
+    '🌀 Полтергейст — бьёт по площади на расстоянии (до 4 клеток) и не подпускает вплотную.',
+)
+
+
 def _manhattan(a: tuple[int, int], b: tuple[int, int]) -> int:
     return abs(a[0] - b[0]) + abs(a[1] - b[1])
 
@@ -140,6 +147,10 @@ def mutant_chase_target(session: Any, kind: str | None) -> tuple[int, int]:
 
 
 def mutant_should_move_when_chasing(session: Any, kind: str | None, pos: tuple[int, int]) -> bool:
+    if kind == "poltergeist":
+        return False
+    if kind == "poltergeist":
+        return _chebyshev(pos, session.player) > 4
     if kind == "controller":
         return _manhattan(pos, session.player) > 3
     if kind == "flesh":
@@ -287,6 +298,8 @@ def _chebyshev(a: tuple[int, int], b: tuple[int, int]) -> int:
 
 
 def mutant_can_melee_attack(session: Any, kind: str, enemy_pos: tuple[int, int]) -> bool:
+    if kind == 'poltergeist':
+        return False
     if kind == "tushkano":
         return _is_diagonal_adjacent(enemy_pos, session.player)
     if _manhattan(enemy_pos, session.player) != 1:
@@ -301,6 +314,8 @@ def mutant_can_melee_attack(session: Any, kind: str, enemy_pos: tuple[int, int])
 
 
 def mutant_can_ranged_attack(session: Any, kind: str, enemy_pos: tuple[int, int]) -> bool:
+    if kind == 'poltergeist':
+        return _chebyshev(enemy_pos, session.player) <= 4
     dist = _manhattan(enemy_pos, session.player)
     if not _straight_line(enemy_pos, session.player):
         return False
