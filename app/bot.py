@@ -5961,9 +5961,56 @@ async def _tech_menu(bot: VkMessenger, storage: Storage, event: VkEvent) -> None
             [("🛡 Улучшить броню (+1 защита)", "trade:techbuy:armor_upgrade"), ("🎒 Улучшить снарягу", "trade:techbuy:gear_upgrade")],
             [("💎 Доп. ячейка артефакта", "trade:techbuy:artifact_slot"), ("💨 Купить N2O", "trade:buyitem:nitrous_oxide")],
             [("🔧 Ремонт", "trade:repair")],
+            [("🧩 Конструктор снаряжения", "tech:gear:menu")],
             [("⬅️ В меню торговца", "trade:root")],
         ),
     )
+
+
+async def _tech_gear_menu(bot: VkMessenger, storage: Storage, event: VkEvent) -> None:
+    from app.game_logic import ITEM_LABELS
+    from app.gear_constructor import (
+        GEAR_BLUEPRINTS,
+        GEAR_PART_KEYS,
+        blueprint_label,
+        can_assemble_blueprint,
+    )
+
+    user_id = int(event.user_id)
+    player = storage.get_character(user_id, refresh_energy=False)
+    if player is None:
+        await bot.send_message(int(event.peer_id), "Сначала создай персонажа.")
+        return
+    sep = ", "
+    mult = chr(215)
+    parts_line = sep.join(
+        ITEM_LABELS.get(k, k) + " " + mult + str(int(player.inventory.get(k, 0)))
+        for k in GEAR_PART_KEYS
+        if int(player.inventory.get(k, 0)) > 0
+    )
+    if not parts_line:
+        parts_line = "пока ничего"
+    head = chr(129513) + " Конструктор снаряжения"
+    body1 = "Собери оружие или броню из деталей. Детали падают с врагов."
+    body2 = "Твои детали: " + parts_line
+    body3 = "Выбери чертёж:"
+    text = chr(10).join([head, body1, "", body2, "", body3])
+    rows = []
+    for bp_key in GEAR_BLUEPRINTS:
+        label = blueprint_label(bp_key)
+        ready = can_assemble_blueprint(player, bp_key)
+        mark = "✅ " if ready else ""
+        rows.append([(mark + label, f"tech:gear:build:{bp_key}")])
+    rows.append([("⬅️ К технику", "trade:tech")])
+    await bot.send_message(int(event.peer_id), text, reply_markup=inline_keyboard(*rows))
+
+
+async def _tech_gear_build(bot: VkMessenger, storage: Storage, event: VkEvent, bp_key: str) -> None:
+    from app.gear_constructor import assemble_gear
+
+    result = assemble_gear(storage, int(event.user_id), bp_key)
+    await bot.send_message(int(event.peer_id), result.text)
+    await _tech_gear_menu(bot, storage, event)
 
 
 async def _tech_buy(bot: VkMessenger, storage: Storage, event: VkEvent, key: str) -> None:
@@ -7130,6 +7177,12 @@ async def _handle_callback(bot: VkMessenger, storage: Storage, event: VkEvent) -
         return
     if payload.startswith("trade:"):
         await _trader_callback(bot, storage, event, payload)
+        return
+    if payload.startswith("tech:gear:"):
+        if payload.startswith("tech:gear:build:"):
+            await _tech_gear_build(bot, storage, event, payload.split(":", 3)[3])
+        else:
+            await _tech_gear_menu(bot, storage, event)
         return
     if payload.startswith("duel:"):
         await _duel_callback(bot, storage, event, payload)
