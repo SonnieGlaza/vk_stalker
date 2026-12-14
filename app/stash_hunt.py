@@ -649,6 +649,27 @@ def stash_combat_action(storage: Storage, telegram_id: int, action: str) -> Acti
     mhp = int(combat.get("hp") or 1)
     mdamage = max(1, int(combat.get("damage") or 8))
     player_power = max(1, int(player.gear_power))
+    if action == "medkit":
+        from app.game_logic import use_medkit_item
+        chosen = None
+        for _key in ("medkit_science", "medkit_army", "medkit"):
+            if int(player.inventory.get(_key, 0)) > 0:
+                chosen = _key
+                break
+        if chosen is None:
+            return ActionResult(False, "У тебя нет аптечек.")
+        heal_res = use_medkit_item(storage, telegram_id, chosen, skip_busy="stash")
+        if not heal_res.ok:
+            return heal_res
+        storage.change_health(telegram_id, -mdamage)
+        updated = storage.get_character(telegram_id, refresh_energy=False)
+        if updated is not None and updated.health <= 0:
+            clear_stash_session(storage, telegram_id)
+            return ActionResult(False, f"{mname} добил тебя: -{mdamage} HP. Ты погиб.", payload={"stash_active": False, "stash_dead": True})
+        save_stash_session(storage, telegram_id, session)
+        image = render_stash_for_player(storage, telegram_id, session, updated or player)
+        msg = f"{heal_res.text} {mname} бьёт: -{mdamage} HP."
+        return ActionResult(True, msg, payload={"stash_image": image, "stash_active": True, "stash_combat": True, "caption": stash_status_caption(session, updated or player), "move_note": msg})
     if action == "flee":
         session.combat = None
         save_stash_session(storage, telegram_id, session)

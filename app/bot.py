@@ -3459,6 +3459,13 @@ async def _hunt_callback(bot: VkMessenger, storage: Storage, event: VkEvent, pay
 # ---------------------------------------------------------------------------
 
 
+def _stash_keyboard_combat():
+    return inline_keyboard(
+        [("Быстрый удар", "sthunt:attack:fast"), ("Сильный удар", "sthunt:attack:strong")],
+        [("💉 Аптечка", "sthunt:attack:medkit"), ("Отступить", "sthunt:flee")],
+    )
+
+
 def _stash_keyboard():
     return inline_keyboard(
         [("⬆️ Вперёд", "sthunt:up")],
@@ -3488,16 +3495,17 @@ async def _stash_open(bot: VkMessenger, storage: Storage, event: VkEvent) -> Non
 
 
 async def _stash_send_frame(
-    bot: VkMessenger, storage: Storage, event: VkEvent, image: Any, *, caption: str, note: str | None = None
+    bot: VkMessenger, storage: Storage, event: VkEvent, image: Any, *, caption: str, note: str | None = None, combat: bool = False
 ) -> None:
+    markup = _stash_keyboard_combat() if combat else _stash_keyboard()
     text = caption if not note else f"{caption}\n\n{note}"
     try:
         await _send_frame(
-            bot, storage, int(event.peer_id), image, caption=text, reply_markup=_stash_keyboard(), kind="stash"
+            bot, storage, int(event.peer_id), image, caption=text, reply_markup=markup, kind="stash"
         )
     except Exception as exc:
         logger.warning("stash frame failed: %s", exc)
-        await bot.send_message(int(event.peer_id), text, reply_markup=_stash_keyboard())
+        await bot.send_message(int(event.peer_id), text, reply_markup=markup)
 
 
 async def _stash_callback(bot: VkMessenger, storage: Storage, event: VkEvent, payload: str) -> None:
@@ -3505,6 +3513,7 @@ async def _stash_callback(bot: VkMessenger, storage: Storage, event: VkEvent, pa
         abandon_stash_hunt,
         clear_stash_session,
         get_stash_session,
+        stash_combat_action,
         move_stash_hunt,
         render_stash_for_player,
         stash_status_caption,
@@ -3534,7 +3543,30 @@ async def _stash_callback(bot: VkMessenger, storage: Storage, event: VkEvent, pa
             logger.warning("stash render failed: %s", exc)
             await bot.send_message(int(event.peer_id), "Не удалось отрисовать схрон.")
             return
-        await _stash_send_frame(bot, storage, event, image, caption=stash_status_caption(session, player))
+        await _stash_send_frame(bot, storage, event, image, caption=stash_status_caption(session, player), combat=bool(session.combat))
+        return
+    if action == "flee" or action.startswith("attack:"):
+        sub = action[len("attack:"):] if action.startswith("attack:") else "flee"
+        result = stash_combat_action(storage, user_id, sub)
+        rpayload = result.payload or {}
+        if rpayload.get("stash_dead"):
+            await bot.send_message(int(event.peer_id), result.text)
+            clear_stash_session(storage, user_id)
+            await _maybe_respawn_dead(bot, storage, event)
+            return
+        cimage = rpayload.get("stash_image")
+        if cimage:
+            await _stash_send_frame(
+                bot,
+                storage,
+                event,
+                cimage,
+                caption=str(rpayload.get("caption") or ""),
+                note=str(rpayload.get("move_note") or result.text),
+                combat=bool(rpayload.get("stash_combat")),
+            )
+            return
+        await bot.send_message(int(event.peer_id), result.text)
         return
     if action not in ("up", "down", "left", "right"):
         return
@@ -3557,6 +3589,7 @@ async def _stash_callback(bot: VkMessenger, storage: Storage, event: VkEvent, pa
             image,
             caption=str(result_payload.get("caption") or ""),
             note=str(result_payload.get("move_note") or result.text),
+            combat=bool(result_payload.get("stash_combat")),
         )
         return
     await bot.send_message(int(event.peer_id), result.text)
