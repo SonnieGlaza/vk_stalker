@@ -265,7 +265,7 @@ LOCATION_WALK_RECTS: dict[str, dict[str, tuple[tuple[int, int, int, int], ...]]]
             (9, 12, 9, 12),
         ),
         "lab_limit3": (
-            (2, 5, 4, 8),
+            (12, 9, 13, 10),
         ),
     },
     "Рыжий лес": {
