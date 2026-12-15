@@ -205,6 +205,11 @@ def player_busy_reason(storage: Storage, telegram_id: int, *, skip: str | None =
     from app.neutral_capture import get_ncap_session, get_ncap_lobby_by_player
     from app.game_logic import is_traveling
 
+    if skip == "medkit":
+        if player is not None and is_traveling(player):
+            return "Ты в пути — дождись прибытия."
+        return None
+
     if skip != "duel" and get_duel_session_by_player(storage, telegram_id):
         return "Ты в тактической дуэли — сначала закончи бой."
     if skip != "cwar" and get_cwar_session_by_player(storage, telegram_id):

@@ -94,7 +94,7 @@ def _menu_keyboard():
         ["🪖 Рейды", "🏆 Рейтинг", "🚚 Контрабанда"],
         ["🛰 События", "📅 Ежедневка", "⭐ Пополнить"],
         ["🔔 Уведомления", "☠️ Смерти", "🔥 Как не сдохнуть"],
-        ["ℹ️ Информация"],
+        ["📖 Справочник", "ℹ️ Информация"],
     )
 
 
@@ -429,6 +429,27 @@ async def _pda_players_faction(
     await bot.send_message(int(event.peer_id), text, reply_markup=inline_keyboard(*rows))
 
 
+async def _pda_encyclopedia(bot: VkMessenger, storage: Storage, event: VkEvent) -> None:
+    """Справочник Зоны: разделы (оружие, броня, артефакты)."""
+    from app.encyclopedia import encyclopedia_menu_rows
+
+    rows = encyclopedia_menu_rows()
+    await bot.send_message(
+        event.peer_id,
+        "📖 Справочник Зоны — выбери раздел:",
+        reply_markup=inline_keyboard(*rows),
+    )
+
+async def _pda_encyclopedia_section(
+    bot: VkMessenger, storage: Storage, event: VkEvent, section: str
+) -> None:
+    from app.encyclopedia import encyclopedia_menu_rows, encyclopedia_text
+
+    text = encyclopedia_text(section)
+    rows = encyclopedia_menu_rows()
+    rows.insert(0, [("⬅️ К разделам", "pda:encyclopedia")])
+    await bot.send_message(event.peer_id, text, reply_markup=inline_keyboard(*rows))
+
 async def _pda_callback(bot: VkMessenger, storage: Storage, event: VkEvent, payload: str) -> None:
     parts = payload.split(":")
     cmd = parts[1] if len(parts) > 1 else ""
@@ -454,6 +475,12 @@ async def _pda_callback(bot: VkMessenger, storage: Storage, event: VkEvent, payl
         await _pda_referral(bot, storage, event)
     elif cmd == "daily":
         await _daily_open(bot, storage, event)
+    elif cmd == "encyclopedia":
+        section = parts[2] if len(parts) > 2 else ""
+        if section:
+            await _pda_encyclopedia_section(bot, storage, event, section)
+        else:
+            await _pda_encyclopedia(bot, storage, event)
     elif cmd == "notify":
         await _notify_open(bot, storage, event)
     elif cmd == "info":
@@ -819,12 +846,17 @@ async def _trader_buy(bot: VkMessenger, storage: Storage, event: VkEvent) -> Non
 
 async def _trader_buy_category(bot: VkMessenger, storage: Storage, event: VkEvent, category: str) -> None:
     from app.game_logic import TRADER_SELL_CATALOG
+    from app.vendors import vendor_item_is_unlocked
 
+    uid = int(event.user_id)
     keys = list(TRADER_SELL_CATALOG.get(category, []))
     rows = []
     for key in keys[:18]:
         price = _shop_buy_price(key)
-        label = f"{_shop_title(key)} — {price} RU"
+        if vendor_item_is_unlocked(storage, uid, key):
+            label = f"{_shop_title(key)} — {price} RU"
+        else:
+            label = f"🔒 {_shop_title(key)} — нужен авторитет"
         rows.append([(label, f"trade:buyitem:{key}")])
     rows.append([("⬅️ Назад", "trade:buy")])
     await bot.send_message(event.peer_id, f"🛒 {_trade_cat_label(category)}:", reply_markup=inline_keyboard(*rows))
@@ -6824,6 +6856,8 @@ async def _handle_message(bot: VkMessenger, storage: Storage, event: VkEvent) ->
             await _profile(bot, storage, event)
     elif norm == "💬 Чаты":
         await _pda_chats(bot, storage, event)
+    elif norm in ("📖 Справочник", "справочник"):
+        await _pda_encyclopedia(bot, storage, event)
     elif norm in ("🗺 Карта", "🗺 Карта Зоны", "карта", "карта зоны"):
         await _locmap_zonemap(bot, storage, event)
     elif norm in ("📍 Локация", "локация"):
