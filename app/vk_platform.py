@@ -210,6 +210,10 @@ _PHOTO_MAX_DIM = 4000
 # новый v2/bulk_upload — «file1»/«file0». Перебираем по порядку, пока VK не примет.
 PHOTO_UPLOAD_FIELDS: tuple[str, ...] = ("photo", "file1", "file0")
 PHOTO_UPLOAD_ATTEMPTS = 2
+# Таймаут резервной загрузки картинки документом (короткий: это фоллбек).
+PHOTO_DOC_TIMEOUT_SECONDS = 3.0
+# Общий дедлайн на всю отправку фото — не даём событию висеть долго при сбоях VK.
+PHOTO_TOTAL_DEADLINE_SECONDS = 5.0
 
 
 def _photo_upload_fields(upload_url: str) -> tuple[str, ...]:
@@ -419,6 +423,7 @@ class VkMessenger:
         if normalized:
             data = normalized
 
+        deadline = time.monotonic() + PHOTO_TOTAL_DEADLINE_SECONDS
         for attempt in range(PHOTO_UPLOAD_ATTEMPTS):
             started = time.monotonic()
             attachment = await self._upload_photo_attachment(data, int(chat_id))
@@ -428,7 +433,7 @@ class VkMessenger:
                 # Повтор помогает при быстром сбое (не то поле, ответ сервера без photo).
                 # Если загрузка «висела» до таймаута — повтор только тянет время,
                 # сразу идём запасным путём (документ).
-                if time.monotonic() - started > 2.0:
+                if time.monotonic() - started > 2.0 or time.monotonic() >= deadline:
                     break
                 await asyncio.sleep(0.4)
         attachment = await self._upload_photo_document(data, int(chat_id))
@@ -456,8 +461,12 @@ class VkMessenger:
 
     async def _post_photo(
         self, upload_url: str, data: bytes, field: str
-    ) -> tuple[dict[str, Any] | None, str]:
-        """POST картинки на upload-сервер VK с указанным именем поля."""
+    ) -> tuple[dict[str, Any] | None, str, bool]:
+        """POST картинки на upload-сервер VK с указанным именем поля.
+
+        Возвращает (payload, error, fatal). fatal=True — таймаут/сетевой сбой:
+        перебирать остальные поля бессмысленно, сервер не отвечает.
+        """
         try:
             async with httpx.AsyncClient(timeout=httpx.Timeout(HTTP_TIMEOUT_SECONDS)) as client:
                 response = await asyncio.wait_for(
@@ -469,11 +478,13 @@ class VkMessenger:
                 )
                 response.raise_for_status()
                 payload = response.json()
+        except (asyncio.TimeoutError, httpx.TimeoutException) as exc:
+            return None, f"поле {field}: timeout ({exc})", True
         except Exception as exc:
-            return None, f"поле {field}: {exc}"
+            return None, f"поле {field}: {exc}", False
         if not isinstance(payload, dict):
-            return None, f"поле {field}: неожиданный ответ upload-сервера"
-        return payload, ""
+            return None, f"поле {field}: неожиданный ответ upload-сервера", False
+        return payload, "", False
 
     async def _upload_photo_attachment(self, data: bytes, peer_id: int) -> str | None:
         """Загрузка фото в сообщения: перебор полей (photo/file1/file0) и сохранение."""
@@ -482,9 +493,11 @@ class VkMessenger:
             return None
         last_error = ""
         for field in _photo_upload_fields(upload_url):
-            payload, error = await self._post_photo(upload_url, data, field)
+            payload, error, fatal = await self._post_photo(upload_url, data, field)
             if error:
                 last_error = error
+                if fatal:
+                    break
                 continue
             photo = (payload or {}).get("photo")
             if not photo:
@@ -521,13 +534,14 @@ class VkMessenger:
             upload_url = str((server or {}).get("upload_url") or "")
             if not upload_url:
                 return None
-            async with httpx.AsyncClient(timeout=httpx.Timeout(HTTP_TIMEOUT_SECONDS)) as client:
+            doc_timeout = min(PHOTO_DOC_TIMEOUT_SECONDS, HTTP_TIMEOUT_SECONDS)
+            async with httpx.AsyncClient(timeout=httpx.Timeout(doc_timeout)) as client:
                 response = await asyncio.wait_for(
                     client.post(
                         upload_url,
                         files={"file": ("photo.jpg", data, "image/jpeg")},
                     ),
-                    timeout=HTTP_TIMEOUT_SECONDS,
+                    timeout=doc_timeout,
                 )
                 response.raise_for_status()
                 payload = response.json()
