@@ -113,5 +113,18 @@ def gear_constructor_hint(character: Character) -> str:
     return nl_join(lines)
 
 
+def blueprint_requirements_lines() -> list[str]:
+    """Строки справочника чертежей: какие детали (по одной) и сколько RU нужно."""
+    gl = _gl()
+    lines: list[str] = []
+    for bp_key, bp in GEAR_BLUEPRINTS.items():
+        label = blueprint_label(bp_key)
+        parts = [gl.ITEM_LABELS.get(k, k) for k in bp["parts"]]
+        cost = blueprint_cost(bp_key)
+        price = f" — {cost} RU" if cost > 0 else ""
+        lines.append("• " + label + ": " + ", ".join(parts) + price)
+    return lines
+
+
 def nl_join(parts: list[str]) -> str:
     return chr(10).join(parts)

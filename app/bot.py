@@ -244,6 +244,10 @@ async def _nick_rename_input(bot: VkMessenger, storage: Storage, event: VkEvent,
 
     user_id = int(event.user_id)
     fsm = VkFSM(user_id)
+    if text.strip().lower() in ("/cancel", "cancel", "отмена"):
+        await fsm.clear()
+        await bot.send_message(int(event.peer_id), "Смена ника отменена.")
+        return
     result = change_nickname(storage, user_id, text)
     await bot.send_message(
         int(event.peer_id),
@@ -6097,11 +6101,14 @@ async def _tech_gear_menu(bot: VkMessenger, storage: Storage, event: VkEvent) ->
     )
     if not parts_line:
         parts_line = "пока ничего"
+    from app.gear_constructor import blueprint_requirements_lines
+
+    req_lines = blueprint_requirements_lines()
     head = chr(129513) + " Конструктор снаряжения"
-    body1 = "Собери оружие или броню из деталей. Детали падают с врагов."
+    body1 = "Собери оружие или броню из деталей. Детали падают с врагов (в бою и руинах)."
     body2 = "Твои детали: " + parts_line
-    body3 = "Выбери чертёж:"
-    text = chr(10).join([head, body1, "", body2, "", body3])
+    body3 = "Нужно для чертежей:"
+    text = chr(10).join([head, body1, "", body2, "", body3] + req_lines + ["", "Выбери чертёж:"])
     rows = []
     for bp_key in GEAR_BLUEPRINTS:
         label = blueprint_label(bp_key)

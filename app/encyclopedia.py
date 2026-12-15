@@ -17,6 +17,7 @@ def encyclopedia_menu_rows() -> list[list[tuple[str, str]]]:
 
 def encyclopedia_weapons_text() -> str:
     from app.game_logic import WEAPON_CATALOG, WEAPON_RATING_BY_NAME, SEASON_REWARD_WEAPONS
+    from app.tactical_combat import weapon_shoot_range
 
     entries: list[tuple[int, int, str, int, int]] = []
     seen: set[str] = set()
@@ -38,10 +39,12 @@ def encyclopedia_weapons_text() -> str:
         sell = int(item.get("sell_price", 0))
         entries.append((rating, 0, name, 0, sell))
     entries.sort(key=lambda e: (e[0], e[1]))
-    lines = ["🔫 Оружие — от слабого к сильному (сила учитывается в боевой мощи):"]
+    lines = ["🔫 Оружие — от слабого к сильному (сила учитывается в боевой мощи; дальность — в клетках):"]
     for rating, _order, name, buy, sell in entries:
         price = f"куп. {buy} RU" if buy > 0 else "сезонная награда"
-        lines.append(f"• {name} — сила {rating}, {price}, продажа {sell} RU")
+        rng = int(weapon_shoot_range(name))
+        dist = "ближний бой" if rng <= 0 else f"дальность {rng} кл."
+        lines.append(f"• {name} — сила {rating}, {dist}, {price}, продажа {sell} RU")
     return "\n".join(lines)
 
 
