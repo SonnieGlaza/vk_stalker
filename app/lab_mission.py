@@ -999,6 +999,14 @@ class LabSession:
         )
         if not session.player_ids and session.telegram_id:
             session.player_ids = [session.telegram_id]
+        # Миграция: локация/название лабы всегда берутся из актуального LAB_DEFS,
+        # чтобы старые сохранённые сессии (напр. Предел-1 на «Темной долине») рисовали
+        # фон актуальной локации (НИИ Агропром).
+        _lab_cfg = LAB_DEFS.get(session.lab_id) or {}
+        if _lab_cfg.get("location"):
+            session.location = str(_lab_cfg["location"])
+        if _lab_cfg.get("label"):
+            session.label = str(_lab_cfg["label"])
         return session
 
 
