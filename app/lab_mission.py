@@ -737,7 +737,7 @@ _l2["levels"].pop(3, None)
 LAB_DEFS["limit3"] = _lab_variant(
     "limit3",
     "Предел-3",
-    "Радар",
+    "Темная долина",
     guard_weapon="Гаусс-пушка",
     guard_hp=45,
     level1_extra=[

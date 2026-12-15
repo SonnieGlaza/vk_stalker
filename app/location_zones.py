@@ -137,6 +137,7 @@ LOCATION_ZONES: dict[str, list[dict]] = {
     "Темная долина": [
         {"id": "anomaly", "kind": "anomaly", "label": "Аномальный участок"},
         {"id": "search_1", "kind": "search", "label": "обыск"},
+        {"id": "lab_limit3", "kind": "lab", "label": "Лаборатория «Предел-3»"},
     ],
     "Рыжий лес": [
         {"id": "anomaly", "kind": "anomaly", "label": "Аномальный участок"},
@@ -145,7 +146,6 @@ LOCATION_ZONES: dict[str, list[dict]] = {
     "Радар": [
         {"id": "anomaly", "kind": "anomaly", "label": "Аномальный участок"},
         {"id": "search_1", "kind": "search", "label": "Ангары Радара"},
-        {"id": "lab_limit3", "kind": "lab", "label": "Лаборатория «Предел-3»"},
     ],
     "Припять": [
         {"id": "anomaly", "kind": "anomaly", "label": "Аномальный участок"},
