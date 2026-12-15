@@ -247,6 +247,30 @@ def roll_ruin_loot(location: str, loot_bonus_pct: float = 0.0) -> list[tuple[str
     return loot
 
 
+# Лут с обычного мутанта в руинах: только органы/трофеи и изредка еда.
+# Оружие, броня и патроны с мутантов НЕ падают.
+MUTANT_RUIN_LOOT_TABLE: tuple[tuple[str, int, int], ...] = (
+    ("mutant_tail", 30, 1),
+    ("mutant_claw", 22, 1),
+    ("mutant_fang", 18, 1),
+    ("mutant_eye", 14, 1),
+    ("mutant_hide", 12, 1),
+    ("mutant_tendril", 8, 1),
+    ("bread", 10, 1),
+)
+
+def roll_ruin_mutant_loot(location: str = "") -> list[tuple[str, int]]:
+    """Бросает лут с обычного мутанта в руинах: органы и иногда еда.
+    Оружие, броня и патроны с мутантов не выпадают."""
+    loot: list[tuple[str, int]] = []
+    for key, chance, qty in MUTANT_RUIN_LOOT_TABLE:
+        if random.random() * 100 < chance:
+            loot.append((key, max(1, int(qty))))
+    if not loot:
+        # Гарантированный минимальный трофей, чтобы мутант не был пустым.
+        loot.append(("mutant_tail", 1))
+    return loot
+
 RUIN_MUTANTS_BY_TIER: dict[int, dict[str, Any]] = {
     1: {
         "hp": 30, "visible": True,

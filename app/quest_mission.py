@@ -2005,7 +2005,7 @@ def use_mission_medkit(storage: Storage, telegram_id: int) -> ActionResult:
             "Здоровье уже полное, аптечка не требуется.",
             payload={"mission_active": True},
         )
-    result = use_medkit_item(storage, telegram_id, chosen, skip_busy="quest")
+    result = use_medkit_item(storage, telegram_id, chosen)
     notes.insert(0, result.text)
     if not result.ok:
         return ActionResult(result.ok, result.text, payload={"mission_active": True})

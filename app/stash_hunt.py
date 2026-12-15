@@ -41,6 +41,7 @@ from app.game_logic import (
 from app.storage import Storage
 from app.ruins_config import (
     roll_ruin_loot,
+    roll_ruin_mutant_loot,
     ruin_ambush_range,
     ruin_mutant_count,
     ruin_mutant_damage_mult,
@@ -612,11 +613,11 @@ def move_stash_hunt(storage: Storage, telegram_id: int, direction: str) -> Actio
 
     remaining = [s for s in session.stashes if s not in session.collected]
     nearest = min((_chebyshev(session.player, s) for s in remaining), default=0) if remaining else 0
-    if nearest <= 3:
+    if nearest <= 1:
         note = "Рядом! Тайник где-то совсем близко."
-    elif nearest <= 6:
+    elif nearest <= 4:
         note = "Тёплый след… продолжай искать."
-    elif nearest <= 10:
+    elif nearest <= 8:
         note = "Холодно. Тайник ещё далеко."
     else:
         note = "Очень далеко до тайника."
@@ -658,7 +659,7 @@ def stash_combat_action(storage: Storage, telegram_id: int, action: str) -> Acti
                 break
         if chosen is None:
             return ActionResult(False, "У тебя нет аптечек.")
-        heal_res = use_medkit_item(storage, telegram_id, chosen, skip_busy="stash")
+        heal_res = use_medkit_item(storage, telegram_id, chosen)
         if not heal_res.ok:
             return heal_res
         storage.change_health(telegram_id, -mdamage)
@@ -693,7 +694,8 @@ def stash_combat_action(storage: Storage, telegram_id: int, action: str) -> Acti
         session.combat = None
         loot_text = ""
         if action == "fast":
-            loot = roll_ruin_loot(session.location)
+            # С мутанта падают только органы/еда — без оружия и брони.
+            loot = roll_ruin_mutant_loot(session.location)
             if loot:
                 labels = []
                 for _k, _qty in loot:
@@ -896,11 +898,11 @@ def render_stash_frame(
     )
     draw.text((pl + 14, info_y + 24), f"Рад +{session.rad_gained}", fill=(200, 160, 120), font=small)
 
-    if nearest is None or nearest > 10:
+    if nearest is None or nearest > 8:
         hint = "🧊 Очень далеко"
-    elif nearest <= 3:
+    elif nearest <= 1:
         hint = "🔥 Тайник очень близко!"
-    elif nearest <= 6:
+    elif nearest <= 4:
         hint = "🌡 Тёплый след"
     else:
         hint = "❄ Холодно"
