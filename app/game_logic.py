@@ -4834,6 +4834,65 @@ def use_medkit_science(storage: Storage, telegram_id: int) -> ActionResult:
     return use_medkit_item(storage, telegram_id, "medkit_science")
 
 
+NICK_RENAME_COST = 30000  # стоимость 2-й и последующих смен ника (1-я бесплатно)
+NICK_RENAME_META_KEY = "nick_rename_used"
+
+
+def _nick_rename_used(storage: Storage, telegram_id: int) -> bool:
+    key = f"{NICK_RENAME_META_KEY}:{int(telegram_id)}"
+    try:
+        return (storage.get_meta(key) or "").strip() == "1"
+    except Exception:
+        return False
+
+
+def change_nickname(storage: Storage, telegram_id: int, raw_nickname: str) -> ActionResult:
+    """Сменить прозвище. Первая смена бесплатна, последующие — NICK_RENAME_COST RU."""
+    from app.html_utils import nickname_validation_error
+    from app.storage import NicknameTakenError
+
+    tid = int(telegram_id)
+    player = storage.get_character(tid, refresh_energy=False)
+    if player is None:
+        return ActionResult(False, "Сначала создай персонажа через /start.")
+    cleaned = (raw_nickname or "").strip()
+    if not cleaned:
+        return ActionResult(False, "Введи новое прозвище текстом.")
+    err = nickname_validation_error(cleaned)
+    if err:
+        return ActionResult(False, err)
+    if cleaned == str(player.nickname or "").strip():
+        return ActionResult(False, "Это уже твоё текущее прозвище — введи другое.")
+    if storage.is_nickname_taken(cleaned, exclude_telegram_id=tid):
+        return ActionResult(False, "Это прозвище уже занято. Выбери другое.")
+
+    used = _nick_rename_used(storage, tid)
+    cost = NICK_RENAME_COST if used else 0
+    if cost > 0 and int(player.money or 0) < cost:
+        return ActionResult(
+            False,
+            f"Смена прозвища стоит {cost} RU. У тебя {int(player.money or 0)} RU — не хватает {cost - int(player.money or 0)}.",
+        )
+    if cost > 0:
+        if not storage.change_money(tid, -cost, skip_debt_collect=True):
+            return ActionResult(False, f"Не хватает {cost} RU на смену прозвища.")
+    try:
+        new_nick = storage.update_nickname(tid, cleaned)
+    except NicknameTakenError:
+        # Возврат средств при гонке за ник.
+        if cost > 0:
+            storage.change_money(tid, cost, skip_debt_collect=True)
+        return ActionResult(False, "Это прозвище уже занято. Выбери другое.")
+    key = f"{NICK_RENAME_META_KEY}:{tid}"
+    try:
+        storage.set_meta(key, "1")
+    except Exception:
+        pass
+    if cost > 0:
+        return ActionResult(True, f"Прозвище изменено на «{new_nick}» (−{cost} RU).")
+    return ActionResult(True, f"Прозвище изменено на «{new_nick}» (бесплатно, первая смена).")
+
+
 def _apply_active_survival(storage: Storage, telegram_id: int) -> str:
     radiation_gain = random.randint(SURVIVAL_ACTIVE_RADIATION_MIN, SURVIVAL_ACTIVE_RADIATION_MAX)
     hp_loss = random.randint(SURVIVAL_ACTIVE_HP_DRAIN_MIN, SURVIVAL_ACTIVE_HP_DRAIN_MAX)

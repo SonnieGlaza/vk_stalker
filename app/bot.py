@@ -166,7 +166,7 @@ def _pda_keyboard(*, is_leader: bool = False):
     клановые задачи — в «Группировке», чтобы не дублировать разделы.
     """
     rows: list[list[str]] = [
-        ["🧾 Профиль", "💬 Чаты"],
+        ["🧾 Профиль", "💬 Чаты", "✏️ Сменить ник"],
         ["🏆 Рейтинг", "📍 Локация"],
         ["👥 Игроки", "🤝 Обмен"],
         ["💎 Находки", "💎 Арты"],
@@ -211,6 +211,48 @@ def _profile_text(storage: Storage, player: Any) -> str:
         f"Фракция: {faction}\n"
         f"Звание: {rank}"
     )
+
+
+async def _nick_rename_start(bot: VkMessenger, storage: Storage, event: VkEvent) -> None:
+    """Начать смену ника: показать цену и поставить FSM-ожидание ввода."""
+    from app.game_logic import NICK_RENAME_COST, _nick_rename_used
+
+    user_id = int(event.user_id)
+    player = storage.get_character(user_id, refresh_energy=False)
+    if player is None:
+        await bot.send_message(event.peer_id, "Сначала создай персонажа через «Старт».")
+        return
+    used = _nick_rename_used(storage, user_id)
+    if used:
+        hint = (
+            f"Смена ника стоит {NICK_RENAME_COST} RU. У тебя {int(player.money or 0)} RU.\n"
+            "Введи новый ник текстом (или /cancel для отмены)."
+        )
+    else:
+        hint = (
+            "Первая смена ника — бесплатно.\n"
+            "Введи новый ник текстом (или /cancel для отмены)."
+        )
+    fsm = VkFSM(user_id)
+    await fsm.set_state("nick_rename")
+    await bot.send_message(int(event.peer_id), hint)
+
+
+async def _nick_rename_input(bot: VkMessenger, storage: Storage, event: VkEvent, text: str) -> None:
+    """Обработка введённого нового ника из FSM-состояния nick_rename."""
+    from app.game_logic import change_nickname
+
+    user_id = int(event.user_id)
+    fsm = VkFSM(user_id)
+    result = change_nickname(storage, user_id, text)
+    await bot.send_message(
+        int(event.peer_id),
+        result.text,
+        reply_markup=_pda_keyboard_for(storage, user_id),
+    )
+    if result.ok:
+        await fsm.clear()
+    # При ошибке (занятый/невалидный ник) остаёмся в состоянии — можно ввести заново.
 
 
 async def _profile(bot: VkMessenger, storage: Storage, event: VkEvent) -> None:
@@ -6773,6 +6815,9 @@ async def _handle_message(bot: VkMessenger, storage: Storage, event: VkEvent) ->
     if fsm_state == "reg_referral":
         await _handle_referral_input(bot, storage, event, text)
         return
+    if fsm_state == "nick_rename":
+        await _nick_rename_input(bot, storage, event, text)
+        return
     # Новичок без группировки: выбираем её кнопками (Долг/Свобода/Нейтралы/Бандиты).
     if player.faction is None:
         if await _apply_faction_choice(bot, storage, event, text):
@@ -6854,6 +6899,8 @@ async def _handle_message(bot: VkMessenger, storage: Storage, event: VkEvent) ->
             await _pda_open(bot, storage, event)
         else:
             await _profile(bot, storage, event)
+    elif norm in ("✏️ Сменить ник", "сменить ник"):
+        await _nick_rename_start(bot, storage, event)
     elif norm == "💬 Чаты":
         await _pda_chats(bot, storage, event)
     elif norm in ("📖 Справочник", "справочник"):

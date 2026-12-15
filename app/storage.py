@@ -1201,6 +1201,24 @@ class Storage:
                 return True
         return False
 
+    def update_nickname(self, telegram_id: int, nickname: str) -> str:
+        """Сменить прозвище персонажа. Возвращает новое прозвище.
+
+        Raises NicknameTakenError если прозвище уже занято другим игроком.
+        """
+        nick = (nickname or "").strip()
+        if not nick:
+            raise ValueError("nickname is empty")
+        if self.is_nickname_taken(nick, exclude_telegram_id=telegram_id):
+            raise NicknameTakenError(nick)
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE characters SET nickname = ? WHERE telegram_id = ?",
+                (nick, int(telegram_id)),
+            )
+        self.save_snapshot()
+        return nick
+
     def _ensure_unique_nicknames(self, conn: DbConnection) -> None:
         """Чинит старые дубликаты ников и ставит уникальный индекс без учёта регистра."""
         try:
