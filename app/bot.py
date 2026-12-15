@@ -892,7 +892,7 @@ async def _trader_buy(bot: VkMessenger, storage: Storage, event: VkEvent) -> Non
 
 async def _trader_buy_category(bot: VkMessenger, storage: Storage, event: VkEvent, category: str) -> None:
     from app.game_logic import TRADER_SELL_CATALOG
-    from app.vendors import vendor_item_is_unlocked
+    from app.vendors import vendor_item_is_unlocked, vendor_item_lock_hint
 
     uid = int(event.user_id)
     keys = list(TRADER_SELL_CATALOG.get(category, []))
@@ -902,7 +902,9 @@ async def _trader_buy_category(bot: VkMessenger, storage: Storage, event: VkEven
         if vendor_item_is_unlocked(storage, uid, key):
             label = f"{_shop_title(key)} — {price} RU"
         else:
-            label = f"🔒 {_shop_title(key)} — нужен авторитет"
+            hint = vendor_item_lock_hint(key)
+            suffix = f" ({hint})" if hint else ""
+            label = f"🔒 {_shop_title(key)} — нужен авторитет{suffix}"
         rows.append([(label, f"trade:buyitem:{key}")])
     rows.append([("⬅️ Назад", "trade:buy")])
     await bot.send_message(event.peer_id, f"🛒 {_trade_cat_label(category)}:", reply_markup=inline_keyboard(*rows))

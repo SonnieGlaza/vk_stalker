@@ -359,6 +359,64 @@ def vendor_item_is_unlocked(storage: Storage, telegram_id: int, item_key: str) -
     return bool(alt and alt in unlocked)
 
 
+_STAGE_TABLES = {
+    "barkeep": _BARKEEP_STAGE_ITEMS,
+    "medic": _MEDIC_STAGE_ITEMS,
+    "tech": _TECH_STAGE_ITEMS,
+}
+
+_ITEM_ALIASES = (
+    ("weapon_fora12", "weapon_fort12"),
+    ("weapon_fort12", "weapon_fora12"),
+    ("armor_sunrise", "armor_zarya"),
+    ("armor_zarya", "armor_sunrise"),
+    ("armor_berill5m", "armor_bulat"),
+    ("armor_bulat", "armor_berill5m"),
+    ("armor_exoskeleton", "armor_exo"),
+    ("armor_exo", "armor_exoskeleton"),
+    ("gear_upgrade", "armor_upgrade"),
+    ("armor_upgrade", "gear_upgrade"),
+)
+
+
+def vendor_item_unlock_stage(vendor: str, item_key: str) -> int | None:
+    """Минимальный этап ассортимента (1..5), на котором продаётся предмет. None — нет в ассортименте."""
+    table = _STAGE_TABLES.get(vendor)
+    if table is None:
+        return None
+    candidates = [str(item_key)]
+    for a, b in _ITEM_ALIASES:
+        if a == str(item_key):
+            candidates.append(b)
+    for stage in range(1, VENDOR_TIER_MAX + 1):
+        items = table.get(stage, ())
+        if any(c in items for c in candidates):
+            return stage
+    return None
+
+
+def vendor_stage_rep(stage: int) -> int:
+    """Порог авторитета для этапа: этап 1 — 0, этап N — VENDOR_REP_THRESHOLDS[N-2]."""
+    if int(stage) <= 1:
+        return 0
+    idx = max(0, min(len(VENDOR_REP_THRESHOLDS) - 1, int(stage) - 2))
+    return int(VENDOR_REP_THRESHOLDS[idx])
+
+
+def vendor_item_lock_hint(item_key: str) -> str:
+    """Короткая подсказка для заблокированного товара: «этап N · авторитет X»."""
+    vendor = shop_item_vendor(item_key)
+    if vendor is None:
+        return ""
+    stage = vendor_item_unlock_stage(vendor, item_key)
+    if stage is None:
+        return ""
+    rep = vendor_stage_rep(stage)
+    if rep <= 0:
+        return f"этап {stage}"
+    return f"этап {stage} · авторитет {rep}"
+
+
 def tech_repair_discount_percent(storage: Storage, telegram_id: int) -> int:
     tier = get_vendor_tier(storage, telegram_id, "tech")
     return int(TECH_REPAIR_DISCOUNT_PERCENT.get(tier, 2))
