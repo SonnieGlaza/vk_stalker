@@ -42,6 +42,9 @@ logger = logging.getLogger(__name__)
 MAX_MESSAGE_LEN = 4096
 HTTP_TIMEOUT_SECONDS = 5.0
 CALLBACK_QUEUE_SIZE = 1000
+# Сколько Callback-событий обрабатывается одновременно (разные пользователи — параллельно,
+# один пользователь — последовательно через threading.Lock).
+CALLBACK_MAX_CONCURRENT = 16
 CALLBACK_WORKERS = 4
 EVENT_HANDLING_TIMEOUT_SECONDS = 120.0
 
@@ -876,18 +879,26 @@ def run_webhook(
 
             await asyncio.to_thread(_run_market_order)
 
+    callback_semaphore = asyncio.Semaphore(CALLBACK_MAX_CONCURRENT)
+    callback_tasks: set[asyncio.Task[None]] = set()
+
+    async def _run_callback_task(typ: str, obj: dict[str, Any]) -> None:
+        try:
+            async with callback_semaphore:
+                await _process_callback_event(typ, obj)
+        except Exception:
+            logger.exception("Callback event handling failed (%s)", typ)
+        finally:
+            callback_queue.task_done()
+
     async def _callback_worker() -> None:
         while True:
             typ, obj = await callback_queue.get()
-            try:
-                # Каждое событие выполняется отдельной asyncio-задачей, но worker ожидает
-                # завершения, чтобы ограничить число параллельных обработчиков.
-                task = asyncio.create_task(_process_callback_event(typ, obj))
-                await task
-            except Exception:
-                logger.exception("Callback event handling failed (%s)", typ)
-            finally:
-                callback_queue.task_done()
+            # НЕ ждём завершения события в воркере: иначе одно «долгое» событие
+            # (например, загрузка фото у VK) блокировало бы очередь всем.
+            task = asyncio.create_task(_run_callback_task(typ, obj))
+            callback_tasks.add(task)
+            task.add_done_callback(callback_tasks.discard)
 
     async def _on_callback(request: web.Request) -> web.Response:
         """Только проверяет конверт события, ставит его в очередь и быстро отвечает."""
