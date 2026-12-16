@@ -223,6 +223,8 @@ AMBUSH_INTRO_TEXT = (
 PROJECT_ROOT = Path(__file__).resolve().parents[1]
 logger = logging.getLogger(__name__)
 LAB_LEVEL_FIELD_IMAGES: dict[tuple[str, int], Path] = {
+    ("limit1", 1): PROJECT_ROOT / "assets" / "labs" / "limit1_level1.jpg",
+    ("limit1", 2): PROJECT_ROOT / "assets" / "labs" / "limit1_level2.jpg",
     ("limit2", 1): PROJECT_ROOT / "assets" / "labs" / "limit2_level1.jpg",
     ("limit2", 2): PROJECT_ROOT / "assets" / "labs" / "limit2_level2.jpg",
     ("limit3", 1): PROJECT_ROOT / "assets" / "labs" / "limit3_level1.jpg",
@@ -849,6 +851,112 @@ _l3["levels"][2]["note_cells"] = {}
 _l3["levels"].pop(3, None)
 _l3["notes"] = dict(NOTES_L3)
 _l3["note_author"] = "Воронцов"
+
+
+# ===========================================================================
+# «Предел-1» переделан (ТЗ): два этажа, полтергейсты.
+# Этаж 1 — 6 полтергейстов (200 HP, урон 9, дальность 3, AoE 3), документы
+#          (история про полтергейста), вход на этаж 2, 3 зоны лута.
+# Этаж 2 — босс-полтергейст (600 HP, урон 15, дальность 4, AoE 4),
+#          артефакт «Предел-1», выход.
+# Карты: assets/labs/limit1_level1.jpg и limit1_level2.jpg.
+# ВАЖНО: координаты ниже — временная раскладка (заглушка) на сетке 9x9,
+# владелец поправит числа позже.
+# ===========================================================================
+_L1_GRID = 9
+_L1_FULL = [(x, y) for x in range(_L1_GRID) for y in range(_L1_GRID)]
+
+# Полтергейст: параметры по умолчанию (kind='poltergeist'),
+# attack_range/attack_damage/aoe_radius читаются движком из enemy_params.
+_POLTER_DEFAULT = {"attack_range": 3, "attack_damage": 9, "aoe_radius": 3}
+_POLTER_BOSS = {"attack_range": 4, "attack_damage": 15, "aoe_radius": 4}
+
+_L1_L2_INTRO = (
+    "Уровень 2 — сердце комплекса. Здесь держат того, кто породил всех полтергейстов: "
+    "огромный сгусток энергии бьёт по площади на 4 клетки и не подпускает вплотную. "
+    "Уничтожь его — дверь к награде откроется сама."
+)
+_L1_L1_INTRO = (
+    "Уровень 1 — коридоры «Предел-1». По залам бродят полтергейсты: они бьют по площади "
+    "вокруг себя и не подпускают вплотную. Осмотрись, собери лут и найди переход на второй этаж."
+)
+_L1_FINAL_TEXT = (
+    "Фрагмент «Предела-1» извлечён из установки. Один из трёх готов. "
+    "Осталось дождаться коллег с «Предел-2» и «Предел-3» — и тогда мы соберём "
+    "самый сильный артефакт в Зоне."
+)
+
+_L1_DOC_ALL = 'Запись 1. 14 октября\n\nНаконец-то доставили фрагмент. Первая треть «Придела» — так его назвали в полевых отчётах. Небольшой, почти прозрачный осколок, внутри которого будто дрожит тонкая золотистая нить.\n\nПоказатели удивительные. Вблизи объекта разряды теряют силу, а фон радиации заметно снижается. Если расчёты подтвердятся, мы сможем создать защиту для исследовательских групп. Возможно, впервые люди смогут работать в самых опасных районах Зоны без тяжёлых костюмов.\n\nДиректор требует результатов к концу месяца. Я попросил не торопиться. Он ответил, что времени у нас нет.\n\nЗапись 2. 19 октября\n\nПервый опыт прошёл успешно. Разряд в триста вольт почти полностью рассеялся возле образца. Дозиметры тоже показали снижение радиационного фона.\n\nНо есть странность. Камера наблюдения зафиксировала движение внутри защитного контейнера. Сам осколок лежал неподвижно. Значит, двигалось что-то другое — или нам показалось.\n\nТехник Серов сказал, что ночью слышал стук из лабораторного блока. Я проверил записи: звука нет. Всё же сегодня запру дверь в секторе Б. На всякий случай.\n\nЗапись 3. 22 октября\n\nМы увеличили мощность установки. Именно тогда всё и случилось. Сначала погас свет. Потом включилось аварийное питание, и в камере возникло свечение — бесформенное, рваное, словно сгусток энергии, который не мог решить, чем ему быть.\n\nОсколок «Придела» исчез. Не раскололся, не расплавился — просто пропал. Изоляционную камеру смяло изнутри. Охрана открыла огонь. Пули прошли сквозь свечение и выбили стекло за ним.\n\nПосле этого оно подняло в воздух стол, два шкафа и одного из охранников. Человек ударился о потолок так сильно, что я не сразу понял, что он уже мёртв.\n\nМы назвали его полтергейстом. Название глупое, но другого у нас пока нет.\n\nЗапись 4. 23 октября\n\nПолтергейст реагирует на движение и звук. Он поднимает предметы телекинезом — иногда аккуратно, иногда так, будто пытается разорвать их на части. Электрические разряды его не останавливают. Наоборот, кажется, он становится ярче.\n\nОхрана попыталась загнать его в отсек и обрушить на него металлические стеллажи. Полтергейст швырнул их обратно. Мы потеряли ещё троих.\n\nДиректор приказал готовить эвакуацию. Вертолёт должен прилететь на рассвете. Я не могу бросить лабораторию. Здесь всё, над чем мы работали. И ещё — я хочу понять, что стало с образцом. Неужели он действительно породил это существо?\n\nЗапись 5. 24 октября, 05:40\n\nВертолёт уже на площадке. Охрана уходит первой, учёные — следом. Я задержался, чтобы скопировать журналы и забрать результаты измерений. Полтергейст в соседнем корпусе. Он не выходит из сектора, но двери гнутся. Иногда из-за стены доносится глухой удар — будто он проверяет, где слабее.\n\nНа экране камеры он похож на бурю, запертую в комнате. Внутри света мелькают обломки: кресло, куски кабеля, чья-то каска.\n\nВозможно, «Придел» не защищал от радиации. Возможно, он собирал её. Или удерживал внутри себя нечто, что теперь освободилось.\n\nЗапись 6. 06:12\n\nВертолёт поднялся. Я видел его через окно. Они улетели. Я остался один. Дверь лаборатории уже не удержать. Полтергейст рядом. Свет в коридоре мигает, а мои записи поднимаются со стола и кружатся вокруг меня. Странно — он не трогает меня. Пока.\n\nЕсли кто-нибудь найдёт эти документы, не пытайтесь вернуть фрагмент «Придела». Не включайте установку. И не верьте показаниям приборов: рядом с ним они лгут.\n\nКажется, он понял, что я здесь. Свет гаснет. Что-то стучит по стеклу. Я больше не буду писать.\n\nНа последней странице, уже неразборчиво: «Если это защита, то от чего?...»'
+
+LAB_DEFS["limit1"] = {
+    "lab_id": "limit1",
+    "label": "Предел-1",
+    "location": "НИИ Агропром",
+    "note_author": "Бунзова",
+    "note_level2_text": _L1_FINAL_TEXT,
+    "note_final_text": _L1_FINAL_TEXT,
+    "notes": {**NOTES_L3, "doc_l3_all": _L1_DOC_ALL},  # история про полтергейста (документы этажа 1, один общий документ)
+    "grid": _L1_GRID,
+    "level_intros": {1: _L1_L1_INTRO, 2: _L1_L2_INTRO},
+    "levels": {
+        1: {
+            "grid": _L1_GRID,
+            "spawn": (2, 0),
+            "exit_door": (2, 0),
+            "door_lock": {"type": "none"},
+            "rooms": {},
+            "room_cells": {},
+            "walkable": [(2, 0), (3, 0), (0, 1), (1, 1), (2, 1), (3, 1), (4, 1), (5, 1), (6, 1), (7, 1), (0, 2), (1, 2), (2, 2), (3, 2), (4, 2), (5, 2), (6, 2), (7, 2), (0, 3), (1, 3), (2, 3), (3, 3), (4, 3), (5, 3), (6, 3), (7, 3), (8, 3), (0, 4), (1, 4), (2, 4), (3, 4), (4, 4), (5, 4), (6, 4), (7, 4), (8, 4), (2, 5), (3, 5), (4, 5), (5, 5), (6, 5), (7, 5), (8, 5), (1, 6), (2, 6), (3, 6), (4, 6), (5, 6), (6, 6), (7, 6), (1, 7), (2, 7), (3, 7), (4, 7), (5, 7), (6, 7), (7, 7), (2, 8), (3, 8), (4, 8), (5, 8), (6, 8), (7, 8), (8, 8)],
+            "loot_cells": {},
+            # 3 зоны лута (дроп по шансам тайника: патроны/аптечки/еда/вода).
+            "loot_zones": {"3,2": "common", "6,2": "common", "1,7": "common"},
+            # Документы-история (ничего не дают). Координаты — заглушка.
+            "note_cells": {"5,2": "doc_l3_all"},
+            "cover": [],
+            "fog": True,
+            "enemies": [
+                {"pos": (1, 1), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0, **_POLTER_DEFAULT},
+                {"pos": (7, 1), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0, **_POLTER_DEFAULT},
+                {"pos": (4, 2), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0, **_POLTER_DEFAULT},
+                {"pos": (2, 3), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0, **_POLTER_DEFAULT},
+                {"pos": (6, 3), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0, **_POLTER_DEFAULT},
+                {"pos": (4, 6), "type": "mutant", "kind": "poltergeist", "hp": 200, "damage_mult": 1.0, **_POLTER_DEFAULT},
+            ],
+        },
+        2: {
+            "grid": _L1_GRID,
+            "spawn": (8, 2),
+            "exit_door": (4, 1),
+            "door_lock": {"type": "boss_kill"},
+            "rooms": {"boss_hall": "hostile"},
+            "room_cells": {"boss_hall": _L1_FULL},
+            "walkable": [(3, 0), (4, 0), (3, 1), (4, 1), (5, 1), (0, 2), (1, 2), (2, 2), (3, 2), (4, 2), (5, 2), (6, 2), (7, 2), (8, 2), (0, 3), (1, 3), (2, 3), (3, 3), (4, 3), (5, 3), (6, 3), (7, 3), (8, 3), (0, 4), (1, 4), (2, 4), (3, 4), (4, 4), (5, 4), (6, 4), (7, 4), (8, 4), (0, 5), (1, 5), (2, 5), (3, 5), (4, 5), (5, 5), (6, 5), (7, 5), (8, 5), (0, 6), (1, 6), (2, 6), (3, 6), (4, 6), (5, 6), (6, 6), (7, 6), (8, 6), (0, 7), (1, 7), (2, 7), (3, 7), (4, 7), (5, 7), (6, 7), (7, 7), (8, 7), (3, 8), (4, 8)],
+            "loot_cells": {
+                "4,1": "artifact_predel1",  # артефакт «Предел-1»
+            },
+            "loot_zones": {},
+            "note_cells": {},
+            "cover": [],
+            "enemies": [
+                {"pos": (4, 5), "type": "mutant", "kind": "poltergeist", "hp": 600, "damage_mult": 1.0, **_POLTER_BOSS},
+            ],
+        },
+    },
+    "ambush": {
+        "grid": LAB_AMBUSH_GRID_SIZE,
+        "spawn": (3, 6),
+        "intro": AMBUSH_INTRO_TEXT,
+        "count": 6,
+        "weapons": ("СВДм-2", "Гаусс-пушка"),
+        "armors": ("Костюм СЕВА", "Научный костюм"),
+        "enemy_build": {
+            "type": "npc",
+            "kind": "dark_stalker",
+            "hp": 40,
+            "damage_mult": 1.4,
+        },
+    },
+}
 def _lab_def(lab_id: str = "limit1") -> dict[str, Any]:
     return LAB_DEFS[lab_id]
 
@@ -901,6 +1009,7 @@ class LabSession:
     enemy_hp: list[int] = field(default_factory=list)
     enemy_max_hp: list[int] = field(default_factory=list)
     enemy_damage_mults: list[float] = field(default_factory=list)
+    enemy_params: list[dict[str, Any]] = field(default_factory=list)
     cover: list[list[int]] = field(default_factory=list)
     grid: int = LAB_GRID_SIZE
     rooms: dict[str, str] = field(default_factory=dict)
@@ -949,6 +1058,7 @@ class LabSession:
             "enemy_hp": [int(x) for x in self.enemy_hp],
             "enemy_max_hp": [int(x) for x in self.enemy_max_hp],
             "enemy_damage_mults": [float(x) for x in self.enemy_damage_mults],
+            "enemy_params": [dict(p) for p in self.enemy_params],
             "cover": [list(p) for p in self.cover],
             "grid": int(self.grid),
             "rooms": dict(self.rooms),
@@ -988,6 +1098,7 @@ class LabSession:
             enemy_hp=[int(x) for x in (raw.get("enemy_hp") or [])],
             enemy_max_hp=[int(x) for x in (raw.get("enemy_max_hp") or [])],
             enemy_damage_mults=[float(x) for x in (raw.get("enemy_damage_mults") or [])],
+            enemy_params=[dict(x) for x in (raw.get("enemy_params") or []) if isinstance(x, dict)],
             cover=[[int(p[0]), int(p[1])] for p in (raw.get("cover") or [])],
             grid=int(raw.get("grid") or LAB_GRID_SIZE),
             rooms={str(k): str(v) for k, v in (raw.get("rooms") or {}).items()},
@@ -1116,6 +1227,7 @@ def _reset_enemies(session: LabSession) -> None:
     session.enemy_hp = []
     session.enemy_max_hp = []
     session.enemy_damage_mults = []
+    session.enemy_params = []
 
 
 def _load_level(session: LabSession, telegram_id: int, level: int, *, new_floor: bool = True) -> None:
@@ -1140,6 +1252,11 @@ def _load_level(session: LabSession, telegram_id: int, level: int, *, new_floor:
         session.enemy_hp.append(hp)
         session.enemy_max_hp.append(hp)
         session.enemy_damage_mults.append(float(edef.get("damage_mult") or 1.0))
+        session.enemy_params.append({
+            k: edef.get(k)
+            for k in ("attack_range", "attack_damage", "aoe_radius")
+            if edef.get(k) is not None
+        })
     session.log = []
 
 
@@ -1168,6 +1285,7 @@ def _spawn_ambush(session: LabSession, telegram_id: int) -> None:
         session.enemy_hp.append(hp)
         session.enemy_max_hp.append(hp)
         session.enemy_damage_mults.append(float(build.get("damage_mult") or 1.4))
+        session.enemy_params.append({})
     session.log = []
 
 
@@ -1278,9 +1396,16 @@ def _remove_enemy_at_index(session: LabSession, idx: int) -> str:
         session.enemy_max_hp.pop(idx)
     if idx < len(session.enemy_damage_mults):
         session.enemy_damage_mults.pop(idx)
-    # Босс третьего уровня: победа → дверь открывается сама (Предел-3: бюрер).
-    # Первый враг в конфиге уровня 3 — всегда босс (в том числе вожак кровососов).
-    if kind in ("giant", "burer") or (int(session.level) == 3 and int(idx) == 0):
+    if idx < len(session.enemy_params):
+        session.enemy_params.pop(idx)
+    # Босс уровня: победа → дверь открывается сама.
+    # Первый враг в конфиге уровня с дверью boss_kill — всегда босс
+    # (гигант/бюрер/полтер-босс и т.п.).
+    _lvl_cfg = _lab_level_cfg(session.lab_id, session.level)
+    _lock_type = str((_lvl_cfg.get("door_lock") or {}).get("type") or "none")
+    if kind in ("giant", "burer") or (
+        int(idx) == 0 and (_lock_type == "boss_kill" or int(session.level) == 3)
+    ):
         session.boss_killed = True
     return _enemy_label(kind, npc=etype == "npc")
 
@@ -1314,9 +1439,15 @@ def _update_triggers(storage: Storage, session: LabSession) -> None:
                     or "🗝 Ты нашёл ключ-карту у усиленных бойцов Монолита."
                 )
             )
-    if session.level == 3 and session.boss_killed and not session.collected.get("boss_cleared"):
+    _lock_type_u = str((cfg.get("door_lock") or {}).get("type") or "none")
+    if (
+        (session.level == 3 or _lock_type_u == "boss_kill")
+        and session.boss_killed
+        and not session.collected.get("boss_cleared")
+    ):
         session.collected["boss_cleared"] = True
-        session.rooms["boss_hall"] = "cleared"
+        if "boss_hall" in session.rooms:
+            session.rooms["boss_hall"] = "cleared"
         session.log.append("👹 Образец уничтожен — дверь к награде открылась.")
 
 
@@ -1326,8 +1457,9 @@ def _apply_damage_to_player(
     *,
     cause: str,
     killer_name: str,
+    player_id: int | None = None,
 ) -> None:
-    key = str(session.telegram_id)
+    key = str(session.telegram_id if player_id is None else player_id)
     new_hp = max(0, session.hp.get(key, 0) - dmg)
     session.hp[key] = new_hp
     if new_hp <= 0 and not session.death_killers.get(key):
@@ -1338,6 +1470,17 @@ def _apply_damage_to_player(
 # ---------------------------------------------------------------------------
 # Урон: лаб-слой поверх существующих функций (tactical_combat / mutant_abilities).
 # ---------------------------------------------------------------------------
+
+def _enemy_attack_param(session: LabSession, pos: tuple[int, int], key: str, default):
+    """Параметр конкретного врага (по позиции) из session.enemy_params."""
+    params = getattr(session, "enemy_params", None) or []
+    for i, raw in enumerate(session.enemies):
+        if (int(raw[0]), int(raw[1])) != (int(pos[0]), int(pos[1])):
+            continue
+        if i < len(params) and isinstance(params[i], dict) and params[i].get(key) is not None:
+            return params[i][key]
+    return default
+
 
 def _mutant_attack_damage(
     session: LabSession,
@@ -1351,8 +1494,9 @@ def _mutant_attack_damage(
     """Урон мутанта: база → mutant_damage_multiplier → apply_incoming_damage → × damage_mult."""
     side = relative_attack_side(session.player_facing, session.player, pos)
     if kind == "poltergeist":
-        dist = manhattan_distance(pos, session.player)
-        mg = 15 if dist >= 4 else 9
+        # Урон полтера задаётся параметром врага (обычный — 9, босс — 15),
+        # по умолчанию 9. Бьёт по площади вокруг себя, а не по дистанции.
+        mg = int(_enemy_attack_param(session, pos, "attack_damage", 9))
         if character is not None:
             mg = apply_incoming_damage(mg, character, min_damage=1)
         mg = max(1, int(round(mg * mult)))
@@ -1378,6 +1522,49 @@ def _mutant_attack(
     ranged: bool = False,
 ) -> str:
     tid = session.telegram_id
+    # Полтергейст бьёт по площади вокруг себя (AoE): задевает всех игроков
+    # в радиусе aoe_radius (по умолчанию 3 клетки) от своей позиции.
+    if kind == "poltergeist":
+        aoe = int(_enemy_attack_param(session, pos, "aoe_radius", 3))
+        hit_ids: list[int] = []
+        for pid_raw, ppos in session.positions.items():
+            try:
+                pid = int(pid_raw)
+            except (TypeError, ValueError):
+                continue
+            if max(abs(int(ppos[0]) - int(pos[0])), abs(int(ppos[1]) - int(pos[1]))) <= aoe:
+                hit_ids.append(pid)
+        if not hit_ids:
+            hit_ids = [tid]
+        parts: list[str] = []
+        for pid in hit_ids:
+            dmg, side = _mutant_attack_damage(
+                session,
+                character,
+                kind=kind,
+                pos=pos,
+                mult=mult,
+                ranged=ranged,
+            )
+            rad = mutant_extra_radiation(kind, side)
+            if rad > 0:
+                try:
+                    storage.adjust_survival(pid, radiation_delta=rad)
+                except Exception:
+                    rad = 0
+            _apply_damage_to_player(
+                session,
+                dmg,
+                cause="mutant",
+                killer_name=_enemy_label(kind, npc=False),
+                player_id=pid,
+            )
+            side_txt = ATTACK_SIDE_LABEL.get(side, side)
+            rad_txt = f" ☢+{rad}" if rad else ""
+            phrase = encounter_phrase_for_kind(kind, npc=False)
+            ranged_txt = "Удар" if ranged else "Бой"
+            parts.append(f"{ranged_txt} {phrase} ({side_txt}): −{dmg} HP.{rad_txt}")
+        return (" ".join(parts)) if len(parts) == 1 else ("По площади: " + "; ".join(parts))
     dmg, side = _mutant_attack_damage(
         session,
         character,
@@ -2056,6 +2243,41 @@ def lab_interact(storage: Storage, telegram_id: int) -> ActionResult:
     lab_cfg = _lab_def(session.lab_id)
     player = storage.get_character(telegram_id, refresh_energy=False)
 
+    # Зона лута: ролл расходников по шансам тайника (патроны/аптечки/еда/вода).
+    zone_map = cfg.get("loot_zones") or {}
+    if cell_key in zone_map and not session.collected.get(f"zone:{cell_key}"):
+        from app.game_logic import (
+            STASH_CONSUMABLE_KEYS,
+            STASH_CONSUMABLE_DROP_CHANCE,
+            STASH_CONSUMABLE_DROP_CHANCE_BY_KEY,
+        )
+        session.collected[f"zone:{cell_key}"] = True
+        found: list[str] = []
+        for _k in STASH_CONSUMABLE_KEYS:
+            _chance = STASH_CONSUMABLE_DROP_CHANCE_BY_KEY.get(_k, STASH_CONSUMABLE_DROP_CHANCE)
+            if random.random() * 100 < _chance:
+                storage.add_item(telegram_id, _k, 1)
+                found.append(ITEM_LABELS.get(_k, _k))
+        if found:
+            loot_text = "📦 Зона лута: " + ", ".join(found) + "."
+        else:
+            loot_text = "📦 Зона лута пуста — тут уже кто-то поживился."
+        session.log.append(loot_text)
+        if not _save_turn(storage, session, turn_seq):
+            return ActionResult(False, STALE_TURN_MESSAGE)
+        image = render_lab_for_player(storage, telegram_id, session, player or storage.get_character(telegram_id, refresh_energy=False))
+        return ActionResult(
+            True,
+            loot_text,
+            payload={
+                "lab_image": image,
+                "lab_active": True,
+                "lab_stage": session.stage,
+                "caption": lab_status_caption(session, player),
+                "lab_note": loot_text,
+            },
+        )
+
     # Лут-клетка.
     loot_map = cfg.get("loot_cells") or {}
     if cell_key in loot_map and not session.collected.get(f"loot:{cell_key}"):
@@ -2544,6 +2766,26 @@ def render_lab_frame(
             _draw_cell_label(
                 canvas, draw, left=left, top=top, cell=cell,
                 text="ЛУТ", font=small, color=(140, 230, 150),
+            )
+        # Зоны лута — оранжевая рамка и подпись «ЛУТ».
+        zone_map = cfg.get("loot_zones") or {}
+        for key in zone_map:
+            if session.stage == "ambush_combat":
+                break
+            cx, cy = (int(p) for p in key.split(","))
+            if session.collected.get(f"zone:{key}"):
+                continue
+            left = margin + cx * cell
+            top = margin + cy * cell
+            draw.rounded_rectangle(
+                (left + 3, top + 3, left + cell - 4, top + cell - 4),
+                radius=6,
+                outline=(235, 150, 60),
+                width=2,
+            )
+            _draw_cell_label(
+                canvas, draw, left=left, top=top, cell=cell,
+                text="ЛУТ", font=small, color=(245, 190, 110),
             )
         note_map = cfg.get("note_cells") or {}
         for key, trigger in note_map.items():

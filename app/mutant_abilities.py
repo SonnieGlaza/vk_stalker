@@ -149,8 +149,6 @@ def mutant_chase_target(session: Any, kind: str | None) -> tuple[int, int]:
 def mutant_should_move_when_chasing(session: Any, kind: str | None, pos: tuple[int, int]) -> bool:
     if kind == "poltergeist":
         return False
-    if kind == "poltergeist":
-        return _chebyshev(pos, session.player) > 4
     if kind == "controller":
         return _manhattan(pos, session.player) > 3
     if kind == "flesh":
@@ -313,9 +311,28 @@ def mutant_can_melee_attack(session: Any, kind: str, enemy_pos: tuple[int, int])
     return True
 
 
+def _enemy_param(session: Any, enemy_pos: tuple[int, int], key: str, default: Any = None) -> Any:
+    """Параметр конкретного врага из session.enemy_params (по позиции).
+
+    Нужен, чтобы один и тот же kind (например, полтергейст) мог иметь разные
+    дальность/урон/AoE: обычный полтер и босс-полтер.
+    """
+    params = getattr(session, "enemy_params", None) or []
+    enemies = getattr(session, "enemies", None) or []
+    for i, raw in enumerate(enemies):
+        if (int(raw[0]), int(raw[1])) != (int(enemy_pos[0]), int(enemy_pos[1])):
+            continue
+        if i < len(params) and isinstance(params[i], dict) and key in params[i]:
+            val = params[i][key]
+            if val is not None:
+                return val
+    return default
+
+
 def mutant_can_ranged_attack(session: Any, kind: str, enemy_pos: tuple[int, int]) -> bool:
     if kind == 'poltergeist':
-        return _chebyshev(enemy_pos, session.player) <= 4
+        attack_range = _enemy_param(session, enemy_pos, "attack_range", 4)
+        return _chebyshev(enemy_pos, session.player) <= int(attack_range)
     dist = _manhattan(enemy_pos, session.player)
     if not _straight_line(enemy_pos, session.player):
         return False
