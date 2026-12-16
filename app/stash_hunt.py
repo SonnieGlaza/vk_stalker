@@ -105,6 +105,16 @@ AMBUSH_TYPES: tuple[tuple[str, str, int], ...] = (
     ("Кровосос", "кровосос", 18),
 )
 
+# Соответствие имени засады -> kind врага.
+AMBUSH_KIND_BY_NAME: dict[str, str] = {
+    "Слепые псы": "blind_dog",
+    "Псевдособаки": "pseudodog",
+    "Кабаны": "flesh",
+    "Бандиты": "bandit",
+    "Снорк": "snork",
+    "Кровосос": "bloodsucker",
+}
+
 
 @dataclass
 class StashSession:
@@ -435,34 +445,23 @@ def _try_ambush(storage: Storage, telegram_id: int, location: str) -> dict[str, 
         others = [t for t in AMBUSH_TYPES if t[0] != first[0]]
         if others:
             second = random.choice(others)
-    character = storage.get_character(telegram_id, refresh_energy=False)
-    if character is None:
-        return None
-    player_power = max(1, int(character.gear_power))
-
-    def _roll(power: int) -> int:
-        if player_power >= power * 2:
-            return random.randint(3, 8)
-        if player_power >= power:
-            return random.randint(8, 18)
-        return random.randint(15, 30)
-
-    damage = max(10, _roll(first[2]))
-    if second is not None:
-        damage = max(10, damage + _roll(second[2]))
-    damage = max(10, int(round(damage * ruin_mutant_damage_mult(location))))
     name = f"{first[0]} и {second[0]}" if second is not None else first[0]
     short = f"{first[1]} и {second[1]}" if second is not None else first[1]
-    storage.change_health(telegram_id, -damage)
-    survived = True
-    updated = storage.get_character(telegram_id, refresh_energy=False)
-    if updated is not None and updated.health <= 0:
-        survived = False
+    dmg_mult = ruin_mutant_damage_mult(location)
+    base_power = int(first[2])
+    base_hp = max(15, base_power * 2)
+    if second is not None:
+        base_power += int(second[2])
+        base_hp += max(15, int(second[2]) * 2)
+    hp = max(15, int(round(base_hp * dmg_mult)))
+    damage = max(5, int(round(base_power * dmg_mult)))
     return {
         "name": name,
         "short": short,
+        "kind": AMBUSH_KIND_BY_NAME.get(first[0], "blind_dog"),
+        "hp": hp,
+        "max_hp": hp,
         "damage": damage,
-        "survived": survived,
     }
 
 
@@ -528,14 +527,32 @@ def move_stash_hunt(storage: Storage, telegram_id: int, direction: str) -> Actio
         image = render_stash_for_player(storage, telegram_id, session, player)
         return ActionResult(True, f"На тебя выскочил {session.combat['name']} ({session.combat['hp']} HP)!", payload={"stash_image": image, "stash_active": True, "stash_combat": True, "caption": stash_status_caption(session, player), "move_note": f"Бой! {session.combat['name']}: {session.combat['hp']} HP. Бей или отступай."})
     ambush = _try_ambush(storage, telegram_id, session.location)
-    if ambush is not None and not ambush["survived"]:
-        clear_stash_session(storage, telegram_id)
+    if ambush is not None:
+        # Засада — полноценный бой: можно бить, лечиться или отступить.
+        session.combat = {
+            "key": "ambush",
+            "mx": session.player[0],
+            "my": session.player[1],
+            "name": ambush['name'],
+            "kind": ambush['kind'],
+            "hp": ambush['hp'],
+            "max_hp": ambush['max_hp'],
+            "damage": ambush['damage'],
+        }
+        save_stash_session(storage, telegram_id, session)
+        player = storage.get_character(telegram_id, refresh_energy=False) or player
+        image = render_stash_for_player(storage, telegram_id, session, player)
+        note = f"⚠ Засада: {ambush['name']} ({ambush['hp']} HP)! Бей, лечись или отступай."
         return ActionResult(
-            False,
-            f"На тебя напали — {ambush['name']}!\n"
-            f"Урон: {ambush['damage']} HP. Ты погиб в Зоне.\n"
-            "Респавн из инвентаря (мутанты обшарят рюкзак).",
-            payload={"stash_active": False, "stash_dead": True},
+            True,
+            note,
+            payload={
+                "stash_image": image,
+                "stash_active": True,
+                "stash_combat": True,
+                "caption": stash_status_caption(session, player),
+                "move_note": note,
+            },
         )
 
     # Сбор тайников: подойди вплотную — каждый найденный даёт награду.
@@ -623,8 +640,6 @@ def move_stash_hunt(storage: Storage, telegram_id: int, direction: str) -> Actio
         note = "Очень далеко до тайника."
     if rad_add:
         note += f" Рад +{rad_add}."
-    if ambush is not None:
-        note += f" ⚠ Нападение: {ambush['name']}! Урон −{ambush['damage']} HP."
 
     return ActionResult(
         True,
@@ -720,6 +735,41 @@ def stash_combat_action(storage: Storage, telegram_id: int, action: str) -> Acti
     image = render_stash_for_player(storage, telegram_id, session, player)
     miss = "" if hit else " (промах!)"
     return ActionResult(True, f"{note}{miss}: {mname} — {mhp} HP. Он бьёт: -{mdamage} HP.", payload={"stash_image": image, "stash_active": True, "stash_combat": True, "caption": stash_status_caption(session, player), "move_note": f"{note}{miss}: {mname} — {mhp} HP. -{mdamage} HP тебе."})
+
+
+def stash_medkit_action(storage: Storage, telegram_id: int) -> ActionResult:
+    """Использовать лучшую доступную аптечку вне боя (в поиске схрона)."""
+    session = get_stash_session(storage, telegram_id)
+    if session is None:
+        return ActionResult(False, "Сейчас не идёт поиск схрона.")
+    if session.combat:
+        return ActionResult(False, "Идёт бой — лечись кнопкой аптечки в бою.")
+    player = storage.get_character(telegram_id, refresh_energy=False)
+    if player is None:
+        return ActionResult(False, "Персонаж не найден.")
+    from app.game_logic import use_medkit_item
+    chosen = None
+    for _key in ("medkit_science", "medkit_army", "medkit"):
+        if int(player.inventory.get(_key, 0)) > 0:
+            chosen = _key
+            break
+    if chosen is None:
+        return ActionResult(False, "У тебя нет аптечек.")
+    heal_res = use_medkit_item(storage, telegram_id, chosen)
+    if not heal_res.ok:
+        return heal_res
+    updated = storage.get_character(telegram_id, refresh_energy=False) or player
+    image = render_stash_for_player(storage, telegram_id, session, updated)
+    return ActionResult(
+        True,
+        heal_res.text,
+        payload={
+            "stash_image": image,
+            "stash_active": True,
+            "caption": stash_status_caption(session, updated),
+            "move_note": heal_res.text,
+        },
+    )
 
 
 def render_stash_for_player(

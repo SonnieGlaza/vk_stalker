@@ -2996,6 +2996,8 @@ async def _qmission_callback(bot: VkMessenger, storage: Storage, event: VkEvent,
         await _quest_open(bot, storage, event)
         return
 
+        await bot.send_message(int(event.peer_id), result.text)
+        return
     if action == "refresh":
         session = get_mission_session(storage, user_id)
         player = storage.get_character(user_id, refresh_energy=False)
@@ -3551,6 +3553,7 @@ def _stash_keyboard():
         [("⬆️ Вперёд", "sthunt:up")],
         [("⬅️ Влево", "sthunt:left"), ("⬇️ Назад", "sthunt:down"), ("➡️ Вправо", "sthunt:right")],
         [("🏃 Уйти", "sthunt:leave"), ("🔄 Обновить", "sthunt:refresh")],
+        [("💊 Аптечка", "sthunt:medkit")],
         [("⬅️ В меню", "sthunt:exit")],
     )
 
@@ -3597,6 +3600,7 @@ async def _stash_callback(bot: VkMessenger, storage: Storage, event: VkEvent, pa
         move_stash_hunt,
         render_stash_for_player,
         stash_status_caption,
+        stash_medkit_action,
     )
 
     user_id = int(event.user_id)
@@ -3609,6 +3613,15 @@ async def _stash_callback(bot: VkMessenger, storage: Storage, event: VkEvent, pa
         return
     if action == "leave":
         result = abandon_stash_hunt(storage, user_id)
+        await bot.send_message(int(event.peer_id), result.text)
+        return
+    if action == "medkit":
+        result = stash_medkit_action(storage, user_id)
+        rpayload = result.payload or {}
+        image = rpayload.get('stash_image')
+        if image:
+            await _stash_send_frame(bot, storage, event, image, caption=str(rpayload.get('caption') or ''), note=str(rpayload.get('move_note') or result.text), combat=bool(rpayload.get('stash_combat')))
+            return
         await bot.send_message(int(event.peer_id), result.text)
         return
     if action == "refresh":
