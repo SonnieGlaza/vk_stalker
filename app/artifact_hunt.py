@@ -92,6 +92,7 @@ class HuntSession:
     rad_gained: int
     grid: int = HUNT_GRID_SIZE
     max_moves: int = HUNT_MAX_MOVES
+    combat: dict[str, Any] | None = None
 
     def to_dict(self) -> dict[str, Any]:
         return {
@@ -108,6 +109,7 @@ class HuntSession:
             "rad_gained": self.rad_gained,
             "grid": self.grid,
             "max_moves": self.max_moves,
+            "combat": (dict(self.combat) if self.combat else None),
         }
 
     @classmethod
@@ -126,6 +128,7 @@ class HuntSession:
             rad_gained=int(raw.get("rad_gained") or 0),
             grid=int(raw.get("grid") or HUNT_GRID_SIZE),
             max_moves=int(raw.get("max_moves") or HUNT_MAX_MOVES),
+            combat=(dict(raw["combat"]) if raw.get("combat") else None),
         )
 
 
@@ -525,6 +528,108 @@ def process_hunt_timeouts(storage: Storage) -> list[tuple[int, ActionResult]]:
     return outcomes
 
 
+def hunt_medkit_action(storage: Storage, telegram_id: int) -> ActionResult:
+    """Использовать лучшую доступную аптечку вне боя (в поиске артефактов)."""
+    session = get_hunt_session(storage, telegram_id)
+    if session is None:
+        return ActionResult(False, "Сейчас не идёт поиск артефактов.")
+    if session.combat:
+        return ActionResult(False, "Идёт бой — лечись кнопкой аптечки в бою.")
+    player = storage.get_character(telegram_id, refresh_energy=False)
+    if player is None:
+        return ActionResult(False, "Персонаж не найден.")
+    from app.game_logic import use_medkit_item
+    chosen = None
+    for _key in ("medkit_science", "medkit_army", "medkit"):
+        if int(player.inventory.get(_key, 0)) > 0:
+            chosen = _key
+            break
+    if chosen is None:
+        return ActionResult(False, "У тебя нет аптечек.")
+    heal_res = use_medkit_item(storage, telegram_id, chosen)
+    if not heal_res.ok:
+        return heal_res
+    updated = storage.get_character(telegram_id, refresh_energy=False) or player
+    image = render_hunt_for_player(storage, telegram_id, session, updated)
+    return ActionResult(
+        True,
+        heal_res.text,
+        payload={
+            "hunt_image": image,
+            "hunt_active": True,
+            "caption": hunt_status_caption(session, updated),
+            "move_note": heal_res.text,
+        },
+    )
+
+
+def hunt_combat_action(storage: Storage, telegram_id: int, action: str) -> ActionResult:
+    session = get_hunt_session(storage, telegram_id)
+    if session is None or not session.combat:
+        return ActionResult(False, "Сейчас нет боя.")
+    player = storage.get_character(telegram_id, refresh_energy=False)
+    if player is None:
+        return ActionResult(False, "Персонаж не найден.")
+    combat = dict(session.combat)
+    mname = str(combat.get("name") or "Мутант")
+    mhp = int(combat.get("hp") or 1)
+    mdamage = max(1, int(combat.get("damage") or 8))
+    player_power = max(1, int(player.gear_power))
+    if action == "medkit":
+        from app.game_logic import use_medkit_item
+        chosen = None
+        for _key in ("medkit_science", "medkit_army", "medkit"):
+            if int(player.inventory.get(_key, 0)) > 0:
+                chosen = _key
+                break
+        if chosen is None:
+            return ActionResult(False, "У тебя нет аптечек.")
+        heal_res = use_medkit_item(storage, telegram_id, chosen)
+        if not heal_res.ok:
+            return heal_res
+        storage.change_health(telegram_id, -mdamage)
+        updated = storage.get_character(telegram_id, refresh_energy=False)
+        if updated is not None and updated.health <= 0:
+            clear_hunt_session(storage, telegram_id)
+            return ActionResult(False, f"{mname} добил тебя: -{mdamage} HP. Ты погиб.", payload={"hunt_active": False, "hunt_dead": True})
+        save_hunt_session(storage, telegram_id, session)
+        image = render_hunt_for_player(storage, telegram_id, session, updated or player)
+        msg = f"{heal_res.text} {mname} бьёт: -{mdamage} HP."
+        return ActionResult(True, msg, payload={"hunt_image": image, "hunt_active": True, "hunt_combat": True, "caption": hunt_status_caption(session, updated or player), "move_note": msg})
+    if action == "flee":
+        session.combat = None
+        save_hunt_session(storage, telegram_id, session)
+        image = render_hunt_for_player(storage, telegram_id, session, player)
+        return ActionResult(True, f"Ты отступил от {mname}.", payload={"hunt_image": image, "hunt_active": True, "caption": hunt_status_caption(session, player), "move_note": f"Ты отошёл от {mname}."})
+    if action not in ("fast", "strong"):
+        return ActionResult(False, "Неизвестное действие в бою.")
+    if action == "fast":
+        hit = random.random() >= 0.30
+        dmg_to_mut = max(3, int(player_power * 1.2)) if hit else 0
+        note = "быстрый удар"
+    else:
+        hit = True
+        dmg_to_mut = max(8, int(player_power * 2.2))
+        note = "сильный удар"
+    mhp = max(0, mhp - dmg_to_mut)
+    if mhp <= 0:
+        session.combat = None
+        save_hunt_session(storage, telegram_id, session)
+        image = render_hunt_for_player(storage, telegram_id, session, player)
+        return ActionResult(True, f"Ты прикончил {mname} ({note}).", payload={"hunt_image": image, "hunt_active": True, "caption": hunt_status_caption(session, player), "move_note": f"{mname} повержен."})
+    storage.change_health(telegram_id, -mdamage)
+    updated = storage.get_character(telegram_id, refresh_energy=False)
+    if updated is not None and updated.health <= 0:
+        clear_hunt_session(storage, telegram_id)
+        return ActionResult(False, f"{mname} добил тебя: -{mdamage} HP. Ты погиб.", payload={"hunt_active": False, "hunt_dead": True})
+    combat["hp"] = mhp
+    session.combat = combat
+    save_hunt_session(storage, telegram_id, session)
+    image = render_hunt_for_player(storage, telegram_id, session, player)
+    miss = "" if hit else " (промах!)"
+    return ActionResult(True, f"{note}{miss}: {mname} — {mhp} HP. Он бьёт: -{mdamage} HP.", payload={"hunt_image": image, "hunt_active": True, "hunt_combat": True, "caption": hunt_status_caption(session, player), "move_note": f"{note}{miss}: {mname} — {mhp} HP. -{mdamage} HP тебе."})
+
+
 def move_artifact_hunt(storage: Storage, telegram_id: int, direction: str) -> ActionResult:
     session = get_hunt_session(storage, telegram_id)
     if session is None:
@@ -582,32 +687,37 @@ def move_artifact_hunt(storage: Storage, telegram_id: int, direction: str) -> Ac
             payload={"hunt_active": False, "hunt_dead": True},
         )
 
-    # Случайное нападение мутантов/бандитов (7%).
-    ambush_note = ""
+    # Случайное нападение мутантов/бандитов (7%) — теперь полноценный бой.
     if random.random() * 100 < HUNT_AMBUSH_CHANCE:
-        from app.stash_hunt import AMBUSH_TYPES
-
+        from app.stash_hunt import AMBUSH_TYPES, AMBUSH_KIND_BY_NAME
         name, short, enemy_power = random.choice(AMBUSH_TYPES)
-        player_char = storage.get_character(telegram_id, refresh_energy=False) or player
-        player_power = max(1, int(player_char.gear_power))
-        if player_power >= enemy_power * 2:
-            dmg = random.randint(3, 8)
-        elif player_power >= enemy_power:
-            dmg = random.randint(8, 18)
-        else:
-            dmg = random.randint(15, 30)
-        storage.change_health(telegram_id, -dmg)
-        ambush_note = f" ⚠ Нападение: {name}! Урон −{dmg} HP."
-        updated = storage.get_character(telegram_id, refresh_energy=False)
-        if updated is not None and updated.health <= 0:
-            clear_hunt_session(storage, telegram_id)
-            return ActionResult(
-                False,
-                f"На тебя напали — {name}!\n"
-                f"Урон: {dmg} HP. Ты погиб в Зоне.\n"
-                "Респавн из инвентаря (мутанты обшарят рюкзак).",
-                payload={"hunt_active": False, "hunt_dead": True},
-            )
+        hp = max(15, int(enemy_power) * 2)
+        damage = max(5, int(enemy_power))
+        session.combat = {
+            "key": "ambush",
+            "mx": session.player[0],
+            "my": session.player[1],
+            "name": name,
+            "kind": AMBUSH_KIND_BY_NAME.get(name, "blind_dog"),
+            "hp": hp,
+            "max_hp": hp,
+            "damage": damage,
+        }
+        save_hunt_session(storage, telegram_id, session)
+        updated = storage.get_character(telegram_id, refresh_energy=False) or player
+        image = render_hunt_for_player(storage, telegram_id, session, updated)
+        note = f"⚠ Засада: {name} ({hp} HP)! Бей, лечись или отступай."
+        return ActionResult(
+            True,
+            note,
+            payload={
+                "hunt_image": image,
+                "hunt_active": True,
+                "hunt_combat": True,
+                "caption": hunt_status_caption(session, updated),
+                "move_note": note,
+            },
+        )
 
     # Шанс найти координаты хабара во время охоты.
     from app.stash_hunt import try_random_stash_coordinates
@@ -641,8 +751,6 @@ def move_artifact_hunt(storage: Storage, telegram_id: int, direction: str) -> Ac
     if rad_add:
         note += f" Рад +{rad_add}."
     note += f" Энергия −{HUNT_ENERGY_PER_MOVE}."
-    if ambush_note:
-        note += ambush_note
     if stash_note:
         note += stash_note
     return ActionResult(

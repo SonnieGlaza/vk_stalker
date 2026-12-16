@@ -3432,12 +3432,20 @@ async def _travel_timer_loop(bot: VkMessenger) -> None:
 # ---------------------------------------------------------------------------
 
 
+def _hunt_keyboard_combat():
+    return inline_keyboard(
+        [("Быстрый удар", "hunt:attack:fast"), ("Сильный удар", "hunt:attack:strong")],
+        [("💉 Аптечка", "hunt:attack:medkit"), ("Отступить", "hunt:flee")],
+    )
+
+
 def _hunt_keyboard():
     return inline_keyboard(
         [("⬆️ Вперёд", "hunt:up")],
         [("⬅️ Влево", "hunt:left"), ("⬇️ Назад", "hunt:down"), ("➡️ Вправо", "hunt:right")],
         [("🔫⬆", "hunt:shoot:up")],
         [("🔫⬅", "hunt:shoot:left"), ("🔫⬇", "hunt:shoot:down"), ("🔫➡", "hunt:shoot:right")],
+        [("💊 Аптечка", "hunt:medkit")],
         [("🏃 Свалить", "hunt:leave"), ("🔄 Обновить", "hunt:refresh")],
         [("⬅️ В меню", "hunt:exit")],
     )
@@ -3455,16 +3463,17 @@ async def _hunt_open(bot: VkMessenger, storage: Storage, event: VkEvent) -> None
 
 
 async def _hunt_send_frame(
-    bot: VkMessenger, storage: Storage, event: VkEvent, image: Any, *, caption: str, note: str | None = None
+    bot: VkMessenger, storage: Storage, event: VkEvent, image: Any, *, caption: str, note: str | None = None, combat: bool = False
 ) -> None:
+    markup = _hunt_keyboard_combat() if combat else _hunt_keyboard()
     text = caption if not note else f"{caption}\n\n{note}"
     try:
         await _send_frame(
-            bot, storage, int(event.peer_id), image, caption=text, reply_markup=_hunt_keyboard(), kind="hunt"
+            bot, storage, int(event.peer_id), image, caption=text, reply_markup=markup, kind="hunt"
         )
     except Exception as exc:
         logger.warning("hunt frame failed: %s", exc)
-        await bot.send_message(int(event.peer_id), text, reply_markup=_hunt_keyboard())
+        await bot.send_message(int(event.peer_id), text, reply_markup=markup)
 
 
 async def _hunt_callback(bot: VkMessenger, storage: Storage, event: VkEvent, payload: str) -> None:
@@ -3476,6 +3485,8 @@ async def _hunt_callback(bot: VkMessenger, storage: Storage, event: VkEvent, pay
         move_artifact_hunt,
         render_hunt_for_player,
         shoot_artifact_hunt,
+        hunt_combat_action,
+        hunt_medkit_action,
     )
 
     user_id = int(event.user_id)
@@ -3490,6 +3501,30 @@ async def _hunt_callback(bot: VkMessenger, storage: Storage, event: VkEvent, pay
         result = abandon_artifact_hunt(storage, user_id)
         await bot.send_message(int(event.peer_id), result.text)
         return
+    if action == "medkit":
+        result = hunt_medkit_action(storage, user_id)
+        rpayload = result.payload or {}
+        image = rpayload.get('hunt_image')
+        if image:
+            await _hunt_send_frame(bot, storage, event, image, caption=str(rpayload.get('caption') or ''), note=str(rpayload.get('move_note') or result.text), combat=bool(rpayload.get('hunt_combat')))
+            return
+        await bot.send_message(int(event.peer_id), result.text)
+        return
+    if action == "flee" or action.startswith("attack:"):
+        sub = action[len("attack:"):] if action.startswith("attack:") else "flee"
+        result = hunt_combat_action(storage, user_id, sub)
+        rpayload = result.payload or {}
+        if rpayload.get('hunt_dead'):
+            await bot.send_message(int(event.peer_id), result.text)
+            clear_hunt_session(storage, user_id)
+            await _maybe_respawn_dead(bot, storage, event)
+            return
+        cimage = rpayload.get('hunt_image')
+        if cimage:
+            await _hunt_send_frame(bot, storage, event, cimage, caption=str(rpayload.get('caption') or ''), note=str(rpayload.get('move_note') or result.text), combat=bool(rpayload.get('hunt_combat')))
+            return
+        await bot.send_message(int(event.peer_id), result.text)
+        return
     if action == "refresh":
         session = get_hunt_session(storage, user_id)
         player = storage.get_character(user_id, refresh_energy=False)
@@ -3502,7 +3537,7 @@ async def _hunt_callback(bot: VkMessenger, storage: Storage, event: VkEvent, pay
             logger.warning("hunt render failed: %s", exc)
             await bot.send_message(int(event.peer_id), "Не удалось отрисовать поле.")
             return
-        await _hunt_send_frame(bot, storage, event, image, caption=hunt_status_caption(session, player))
+        await _hunt_send_frame(bot, storage, event, image, caption=hunt_status_caption(session, player), combat=bool(session.combat))
         return
     if action.startswith("shoot:"):
         direction = action[len("shoot:"):]
@@ -3531,6 +3566,7 @@ async def _hunt_callback(bot: VkMessenger, storage: Storage, event: VkEvent, pay
             image,
             caption=str(result_payload.get("caption") or ""),
             note=str(result_payload.get("move_note") or result.text),
+            combat=bool(result_payload.get("hunt_combat")),
         )
         return
     await bot.send_message(int(event.peer_id), result.text)
