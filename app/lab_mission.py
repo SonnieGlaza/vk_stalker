@@ -1018,6 +1018,8 @@ class LabSession:
     boss_killed: bool = False
     ambush_state: str = "pending"
     message_ids: dict[str, int] = field(default_factory=dict)
+    # Статистика прохождения вылазки (для итоговой плашки).
+    stats: dict[str, Any] = field(default_factory=dict)
 
     @property
     def player(self) -> tuple[int, int]:
@@ -1067,6 +1069,7 @@ class LabSession:
             "boss_killed": bool(self.boss_killed),
             "ambush_state": self.ambush_state,
             "message_ids": {str(k): int(v) for k, v in self.message_ids.items()},
+            "stats": dict(self.stats),
         }
 
     @classmethod
@@ -1107,6 +1110,7 @@ class LabSession:
             boss_killed=bool(raw.get("boss_killed")),
             ambush_state=str(raw.get("ambush_state") or "pending"),
             message_ids={str(k): int(v) for k, v in (raw.get("message_ids") or {}).items()},
+            stats=dict(raw.get("stats") or {}) if isinstance(raw.get("stats"), dict) else {},
         )
         if not session.player_ids and session.telegram_id:
             session.player_ids = [session.telegram_id]
@@ -1213,6 +1217,87 @@ def _save_turn(storage: Storage, session: LabSession, expected_seq: int) -> bool
 def _advance(session: LabSession) -> None:
     session.turn_seq += 1
     session.turn_deadline = _deadline_iso(LAB_TURN_SECONDS)
+
+
+LAB_LOOT_KEYS_PREFIX = "lab:lootkeys:"
+
+
+def mark_lab_found_items(storage: Storage, telegram_id: int, item_keys: list[str]) -> None:
+    """Запомнить ключи предметов, добытых в лаборатории (для плашки в инвентаре)."""
+    keys = [str(k) for k in item_keys if k]
+    if not keys:
+        return
+    meta_key = f"{LAB_LOOT_KEYS_PREFIX}{int(telegram_id)}"
+    raw = storage.get_meta(meta_key)
+    current: list[str] = []
+    if raw:
+        try:
+            parsed = json.loads(raw)
+            if isinstance(parsed, list):
+                current = [str(x) for x in parsed if x]
+        except (ValueError, TypeError):
+            current = []
+    changed = False
+    for k in keys:
+        if k not in current:
+            current.append(k)
+            changed = True
+    if changed:
+        storage.set_meta(meta_key, json.dumps(current, ensure_ascii=False))
+
+
+def get_lab_found_item_keys(storage: Storage, telegram_id: int) -> set[str]:
+    meta_key = f"{LAB_LOOT_KEYS_PREFIX}{int(telegram_id)}"
+    raw = storage.get_meta(meta_key)
+    if not raw:
+        return set()
+    try:
+        parsed = json.loads(raw)
+        if isinstance(parsed, list):
+            return {str(x) for x in parsed if x}
+    except (ValueError, TypeError):
+        pass
+    return set()
+
+
+def _lab_stat_bump(session: LabSession, key: str, delta: int = 1) -> None:
+    """Инкремент числовой статистики вылазки (moves, shots, damage_dealt, ...)."""
+    if delta == 0:
+        return
+    raw = session.stats.get(key, 0)
+    try:
+        cur = int(raw)
+    except (TypeError, ValueError):
+        cur = 0
+    session.stats[key] = cur + int(delta)
+
+
+def _lab_stat_add_loot(
+    session: LabSession, item_key: str, qty: int = 1, *, pending: bool = False
+) -> None:
+    """Запомнить полученный лут (обычный или ожидающий выдачи после выхода)."""
+    if qty <= 0:
+        return
+    field_key = "pending_loot" if pending else "loot_gained"
+    bucket = session.stats.get(field_key)
+    if not isinstance(bucket, list):
+        bucket = []
+        session.stats[field_key] = bucket
+    for entry in bucket:
+        if isinstance(entry, dict) and entry.get("key") == item_key:
+            entry["qty"] = int(entry.get("qty", 0)) + int(qty)
+            return
+    bucket.append({"key": str(item_key), "qty": int(qty)})
+
+
+def _lab_stat_add_ammo_spent(session: LabSession, ammo_key: str) -> None:
+    if not ammo_key:
+        return
+    bucket = session.stats.get("ammo_spent")
+    if not isinstance(bucket, dict):
+        bucket = {}
+        session.stats["ammo_spent"] = bucket
+    bucket[ammo_key] = int(bucket.get(ammo_key, 0)) + 1
 
 
 # ---------------------------------------------------------------------------
@@ -1460,6 +1545,8 @@ def _apply_damage_to_player(
     player_id: int | None = None,
 ) -> None:
     key = str(session.telegram_id if player_id is None else player_id)
+    if int(dmg) > 0 and key == str(session.telegram_id):
+        _lab_stat_bump(session, "damage_taken", int(dmg))
     new_hp = max(0, session.hp.get(key, 0) - dmg)
     session.hp[key] = new_hp
     if new_hp <= 0 and not session.death_killers.get(key):
@@ -1814,7 +1901,129 @@ def _hostile_turn(storage: Storage, session: LabSession) -> list[str]:
 # Финализация.
 # ---------------------------------------------------------------------------
 
-def _finalize_lab_success(storage: Storage, session: LabSession, *, text: str) -> ActionResult:
+def _lab_stat_mark_lost_pending(session: LabSession) -> None:
+    """Отложенная награда потеряна (игрок сдал артефакт)."""
+    pending = session.stats.get("pending_loot")
+    if isinstance(pending, list) and pending:
+        session.stats["lost_loot"] = [dict(e) for e in pending if isinstance(e, dict)]
+        session.stats["pending_loot"] = []
+
+
+def _apply_lab_pending_rewards(storage: Storage, session: LabSession) -> list[str]:
+    """Выдать отложенную награду в инвентарь. Возвращает строки для итога."""
+    tid = session.telegram_id
+    pending = session.stats.get("pending_loot")
+    if not isinstance(pending, list) or not pending:
+        return []
+    notes: list[str] = []
+    for entry in pending:
+        if not isinstance(entry, dict):
+            continue
+        key = str(entry.get("key") or "")
+        qty = int(entry.get("qty") or 0)
+        if not key or qty <= 0:
+            continue
+        storage.add_item(tid, key, qty)
+        _lab_stat_add_loot(session, key, qty)
+        mark_lab_found_items(storage, tid, [key])
+        label = ITEM_LABELS.get(key, key)
+        notes.append(f"{label} x{qty}")
+    session.stats["pending_loot"] = []
+    return notes
+
+
+def _apply_lab_wear(storage: Storage, session: LabSession) -> list[str]:
+    """Износ снаряжения и артефактов по итогам вылазки."""
+    tid = session.telegram_id
+    moves = int(session.stats.get("moves") or 0)
+    shots = int(session.stats.get("shots") or 0)
+    weapon_loss = min(12, 1 + moves // 12 + shots // 10)
+    armor_loss = min(9, moves // 15)
+    notes: list[str] = []
+    try:
+        from app.game_logic import _apply_durability_decay
+        decay_text = _apply_durability_decay(storage, tid, weapon_loss=weapon_loss, armor_loss=armor_loss)
+        if decay_text:
+            cleaned = decay_text.strip().lstrip("\n")
+            if cleaned.startswith("Износ: "):
+                cleaned = cleaned[len("Износ: "):]
+            notes.append(cleaned)
+    except Exception:
+        pass
+    try:
+        from app.artifact_features import apply_quest_artifact_wear
+        art_notes = apply_quest_artifact_wear(storage, tid)
+        notes.extend(art_notes)
+    except Exception:
+        pass
+    return notes
+
+
+def format_lab_summary(
+    session: LabSession,
+    *,
+    success: bool,
+    rewards: list[str] | None = None,
+    wear_notes: list[str] | None = None,
+) -> str:
+    """Итоговая статистика вылазки для сообщения о завершении."""
+    st = session.stats or {}
+    moves = int(st.get("moves") or 0)
+    shots = int(st.get("shots") or 0)
+    hits = int(st.get("hits") or 0)
+    melee = int(st.get("melee_hits") or 0)
+    dealt = int(st.get("damage_dealt") or 0)
+    taken = int(st.get("damage_taken") or 0)
+    medkits = int(st.get("medkits_used") or 0)
+    ticks = int(session.turn_seq or 0)
+    ammo = st.get("ammo_spent") if isinstance(st.get("ammo_spent"), dict) else {}
+    ammo_total = sum(int(v) for v in ammo.values())
+    lines = ["📊 Итоги вылазки:"]
+    lines.append(f"• Ходов: {ticks} · шагов: {moves}")
+    lines.append(f"• Выстрелов: {shots} (попаданий: {hits}) · ближний бой: {melee}")
+    lines.append(f"• Нанесено урона: {dealt} · получено: {taken}")
+    lines.append(f"• Потрачено патронов: {ammo_total}")
+    lines.append(f"• Использовано аптечек: {medkits}")
+    loot = st.get("loot_gained") if isinstance(st.get("loot_gained"), list) else []
+    if loot:
+        parts = []
+        for e in loot:
+            if not isinstance(e, dict):
+                continue
+            k = str(e.get("key") or "")
+            q = int(e.get("qty") or 0)
+            if k and q > 0:
+                parts.append(f"{ITEM_LABELS.get(k, k)} x{q}")
+        if parts:
+            lines.append("• Забрано из лабы: " + ", ".join(parts))
+    lost = st.get("lost_loot") if isinstance(st.get("lost_loot"), list) else []
+    if lost:
+        parts = []
+        for e in lost:
+            if not isinstance(e, dict):
+                continue
+            k = str(e.get("key") or "")
+            q = int(e.get("qty") or 0)
+            if k and q > 0:
+                parts.append(f"{ITEM_LABELS.get(k, k)} x{q}")
+        if parts:
+            lines.append("• Потеряно: " + ", ".join(parts))
+    if wear_notes:
+        lines.append("• Износ:")
+        for note in wear_notes:
+            lines.append(f"  {note}")
+    if not success:
+        lines.append("• Вылазка провалена — награды не получены.")
+    return "\n".join(lines)
+
+
+def _finalize_lab_success(
+    storage: Storage,
+    session: LabSession,
+    *,
+    text: str,
+    grant_pending: bool = True,
+) -> ActionResult:
     tid = session.telegram_id
     finalize_group_tactical_hp(
         storage,
@@ -1822,13 +2031,19 @@ def _finalize_lab_success(storage: Storage, session: LabSession, *, text: str) -
         cause_default="lab",
         commit_field_deaths=False,
     )
+    rewards: list[str] = []
+    if grant_pending:
+        rewards = _apply_lab_pending_rewards(storage, session)
+    wear_notes = _apply_lab_wear(storage, session)
     _mark_lab_done(storage, session.lab_id, tid)
     session.finished = True
     session.success = True
     session.stage = "done"
+    summary = format_lab_summary(session, success=True, rewards=rewards, wear_notes=wear_notes)
+    body = f"{text}\n\n{summary}"
     save_lab_session(storage, session)
     clear_lab_session(storage, tid)
-    return ActionResult(True, text, payload={"lab_done": True, "lab_active": False})
+    return ActionResult(True, body, payload={"lab_done": True, "lab_active": False})
 
 
 def _finalize_lab_fail(
@@ -1854,9 +2069,12 @@ def _finalize_lab_fail(
         commit_field_deaths=True,
     )
     _ = killer_name
+    _lab_stat_mark_lost_pending(session)
+    summary = format_lab_summary(session, success=False)
+    body = f"{reason}\n\n{summary}"
     return ActionResult(
         False,
-        reason,
+        body,
         payload={
             "lab_dead": True,
             "lab_active": False,
@@ -1889,7 +2107,7 @@ def _finalize_ambush_win(storage: Storage, session: LabSession) -> ActionResult:
     session.ambush_state = "won"
     text = (
         "🏆 Засада отбита! Шесть хай-сталкеров лежат в пыли.\n"
-        f"Документы и артефакт «{session.label}» остаются у тебя (лут с трупов — уже в инвентаре).\n"
+        f"Ты выходишь из «{session.label}» с наградой (лут с трупов — уже в инвентаре).\n"
         f"✅ Лаборатория «{session.label}» пройдена."
     )
     return _finalize_lab_success(storage, session, text=text)
@@ -2030,6 +2248,7 @@ def lab_move(storage: Storage, telegram_id: int, direction: str) -> ActionResult
     player = storage.get_character(telegram_id, refresh_energy=False)
     session.set_pos(telegram_id, nxt)
     session.player_facing = direction
+    _lab_stat_bump(session, "moves", 1)
     # Ближний бой: подойдя к врагу вплотную, игрок бьёт ножом до хода врагов.
     melee_note = ""
     if session.stage in ("combat", "ambush_combat") and session.enemies:
@@ -2038,6 +2257,8 @@ def lab_move(storage: Storage, telegram_id: int, direction: str) -> ActionResult
             if manhattan_distance(nxt, e_pos) == 1 and int(session.enemy_hp[idx] or 0) > 0:
                 knife = max(3, int(round(weapon_damage("Нож"))))
                 session.enemy_hp[idx] = max(0, int(session.enemy_hp[idx]) - knife)
+                _lab_stat_bump(session, "damage_dealt", knife)
+                _lab_stat_bump(session, "melee_hits", 1)
                 kind = (
                     session.enemy_kinds[idx] if idx < len(session.enemy_kinds) else "mutant"
                 )
@@ -2097,6 +2318,9 @@ def lab_shoot(storage: Storage, telegram_id: int, direction: str) -> ActionResul
     ammo_result = consume_shot_ammo(storage, telegram_id, weapon)
     if ammo_result is not None:
         return ammo_result
+    from app.tactical_combat import weapon_ammo_type
+    _lab_stat_bump(session, "shots", 1)
+    _lab_stat_add_ammo_spent(session, weapon_ammo_type(weapon) or "")
     turn_seq = session.turn_seq
     origin = session.pos(telegram_id)
     cover = _cover_set(session)
@@ -2119,7 +2343,11 @@ def lab_shoot(storage: Storage, telegram_id: int, direction: str) -> ActionResul
                 continue
             any_hit = True
             raw = weapon_damage(weapon)
-            session.enemy_hp[idx] = max(0, session.enemy_hp[idx] - raw)
+            before_hp = int(session.enemy_hp[idx] or 0)
+            session.enemy_hp[idx] = max(0, before_hp - raw)
+            dealt = before_hp - int(session.enemy_hp[idx])
+            _lab_stat_bump(session, "damage_dealt", dealt)
+            _lab_stat_bump(session, "hits", 1)
             label = _enemy_label(
                 session.enemy_kinds[idx] if idx < len(session.enemy_kinds) else "mutant",
                 npc=(session.enemy_types[idx] == "npc") if idx < len(session.enemy_types) else False,
@@ -2186,6 +2414,13 @@ def lab_medkit(storage: Storage, telegram_id: int) -> ActionResult:
     result, new_hp, item_key = plan_tactical_medkit(storage, telegram_id, int(current_hp))
     if not result.ok:
         return result
+    _lab_stat_bump(session, "medkits_used", 1)
+    if item_key:
+        med = session.stats.get("medkit_keys")
+        if not isinstance(med, dict):
+            med = {}
+            session.stats["medkit_keys"] = med
+        med[item_key] = int(med.get(item_key, 0)) + 1
     session.hp[str(telegram_id)] = new_hp
     session.log.append(result.text)
     _advance(session)
@@ -2257,6 +2492,8 @@ def lab_interact(storage: Storage, telegram_id: int) -> ActionResult:
             _chance = STASH_CONSUMABLE_DROP_CHANCE_BY_KEY.get(_k, STASH_CONSUMABLE_DROP_CHANCE)
             if random.random() * 100 < _chance:
                 storage.add_item(telegram_id, _k, 1)
+                _lab_stat_add_loot(session, _k, 1)
+                mark_lab_found_items(storage, telegram_id, [_k])
                 found.append(ITEM_LABELS.get(_k, _k))
         if found:
             loot_text = "📦 Зона лута: " + ", ".join(found) + "."
@@ -2282,22 +2519,31 @@ def lab_interact(storage: Storage, telegram_id: int) -> ActionResult:
     loot_map = cfg.get("loot_cells") or {}
     if cell_key in loot_map and not session.collected.get(f"loot:{cell_key}"):
         item_key = str(loot_map[cell_key])
-        storage.add_item(telegram_id, item_key, 1)
         session.collected[f"loot:{cell_key}"] = True
         label = ITEM_LABELS.get(item_key, item_key)
-        session.log.append(f"🧪 Обыск: найден {label} x1.")
+        if item_key.startswith("artifact_predel"):
+            # Артефакт «Предел-X» попадёт в инвентарь только после полного выхода из лабы.
+            _lab_stat_add_loot(session, item_key, 1, pending=True)
+            session.log.append(f"🧪 Обыск: {label} найден, но заберёшь его только на выходе.")
+            found_note = f"🧪 Обыск: {label} найден — заберёшь на выходе из лабы."
+        else:
+            storage.add_item(telegram_id, item_key, 1)
+            _lab_stat_add_loot(session, item_key, 1)
+            mark_lab_found_items(storage, telegram_id, [item_key])
+            session.log.append(f"🧪 Обыск: найден {label} x1.")
+            found_note = f"🧪 Обыск: найден {label} x1."
         if not _save_turn(storage, session, turn_seq):
             return ActionResult(False, STALE_TURN_MESSAGE)
         image = render_lab_for_player(storage, telegram_id, session, player or storage.get_character(telegram_id, refresh_energy=False))
         return ActionResult(
             True,
-            f"🧪 Обыск: найден {label} x1.",
+            found_note,
             payload={
                 "lab_image": image,
                 "lab_active": True,
                 "lab_stage": session.stage,
                 "caption": lab_status_caption(session, player),
-                "lab_note": f"Обыск: найден {label} x1.",
+                "lab_note": found_note,
             },
         )
 
@@ -2443,9 +2689,16 @@ def _grant_level3_reward(storage: Storage, session: LabSession, turn_seq: int) -
     tid = session.telegram_id
     art_key = f"artifact_predel{session.lab_id[-1]}"
     if not session.collected.get("reward_level3"):
-        storage.add_item(tid, "intel_document", 1)
-        storage.add_item(tid, art_key, 1)
         session.collected["reward_level3"] = True
+        # Награды попадут в инвентарь только после полного выхода из лабы
+        # (после решения по засаде). До этого игрок их не теряет и не носит.
+        _lab_stat_add_loot(session, "intel_document", 1, pending=True)
+        already_art = any(
+            isinstance(e, dict) and e.get("key") == art_key
+            for e in (session.stats.get("pending_loot") or [])
+        )
+        if not already_art:
+            _lab_stat_add_loot(session, art_key, 1, pending=True)
     session.stage = "ambush_choice"
     session.ambush_state = "pending"
     if not _save_turn(storage, session, turn_seq):
@@ -2456,8 +2709,7 @@ def _grant_level3_reward(storage: Storage, session: LabSession, turn_seq: int) -
     art_label = ITEM_LABELS.get(art_key, f"Артефакт «{session.label}»")
     text = (
         f"🚪 Дверь открыта — комната с наградой!\n"
-        f"+{doc_label} x1.\n"
-        f"+{art_label} x1.\n\n"
+        f"В комнате: {doc_label} и {art_label} — заберёшь в инвентарь только когда выйдешь из лабы.\n\n"
         f"Записка:\n«{final_note}»\n\n"
         f"⚠️ {AMBUSH_INTRO_TEXT}"
     )
@@ -2484,15 +2736,23 @@ def lab_ambush_choice(storage: Storage, telegram_id: int, *, give_up: bool) -> A
         return ActionResult(False, "Засада уже решена.")
 
     if give_up:
-        storage.remove_item(telegram_id, f"artifact_predel{session.lab_id[-1]}", 1)
-        storage.remove_item(telegram_id, "intel_document", 1)
+        # Артефакт и документы ещё не выданы в инвентарь (они в отложенной награде) —
+        # при отступлении их просто не забираем.
+        _p = storage.get_character(telegram_id, refresh_energy=False)
+        art_key = f"artifact_predel{session.lab_id[-1]}"
+        if _p is not None:
+            if int(_p.inventory.get(art_key, 0) or 0) > 0:
+                storage.remove_item(telegram_id, art_key, 1)
+            if int(_p.inventory.get("intel_document", 0) or 0) > 0:
+                storage.remove_item(telegram_id, "intel_document", 1)
         session.ambush_state = "gave_up"
+        _lab_stat_mark_lost_pending(session)
         text = (
             "🕊 Ты отдал артефакт и документы хай-сталкерам. Они молча пропускают тебя.\n"
-            "Артефакт и документы ушли из инвентаря — но факт прохождения лабы сохранён "
+            "Артефакт и документы потеряны — но факт прохождения лабы сохранён "
             "(для будущей сборки мега-артефакта)."
         )
-        return _finalize_lab_success(storage, session, text=text)
+        return _finalize_lab_success(storage, session, text=text, grant_pending=False)
 
     # Принять бой.
     turn_seq = session.turn_seq
@@ -2565,7 +2825,7 @@ def lab_status_caption(session: LabSession, character: Character | None = None) 
     if session.boss_killed:
         lines.append("👹 Образец уничтожен — дверь открыта.")
     if session.collected.get("reward_level3"):
-        lines.append(f"🧭 Артефакт «{session.label}» и документы у тебя.")
+        lines.append(f"🧭 Артефакт «{session.label}» и документы ждут на выходе.")
     hp = session.hp.get(str(tid), 0)
     if character is not None:
         lines.append(f"HP {hp}/{effective_max_health(character)} · ⚡ {character.energy}")

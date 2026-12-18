@@ -6680,10 +6680,20 @@ def format_inventory(
         else f"Рейтинг: {rating} | Скин: {skin.title} (максимум)\n"
     )
     if character.inventory:
-        items = "\n".join(
-            f"• {ITEM_LABELS.get(key, key)} x{amount}"
-            for key, amount in sorted(character.inventory.items())
-        )
+        lab_keys: set[str] = set()
+        if storage is not None:
+            try:
+                from app.lab_mission import get_lab_found_item_keys
+                lab_keys = get_lab_found_item_keys(storage, character.telegram_id)
+            except Exception:
+                lab_keys = set()
+        inv_lines: list[str] = []
+        for key, amount in sorted(character.inventory.items()):
+            mark = " 🧪" if key in lab_keys else ""
+            inv_lines.append(f"• {ITEM_LABELS.get(key, key)} x{amount}{mark}")
+        items = "\n".join(inv_lines)
+        if lab_keys and any(k in character.inventory for k in lab_keys):
+            items += "\n🧪 — предмет добыт в лаборатории «Предел»."
     else:
         items = "• Пусто"
 
