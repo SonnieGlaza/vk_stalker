@@ -158,6 +158,52 @@ def artifact_bonus_entry(display_name: str) -> dict[str, int]:
     return base
 
 
+def artifact_bonus_text(display_name: str, *, compact: bool = False) -> str:
+    """Единое описание характеристик артефакта для всех экранов."""
+    bonus = artifact_bonus_entry(display_name)
+    parts: list[str] = []
+    power = int(bonus.get("power", 0))
+    hp = int(bonus.get("hp", 0))
+    armor = int(bonus.get("armor", 0))
+    loot = int(bonus.get("loot_chance", 0))
+    income = int(bonus.get("income", 0))
+    energy_regen = int(bonus.get("energy_regen", 0))
+    hp_regen = int(bonus.get("hp_regen", 0))
+    cleanse = int(bonus.get("cleanse_power", 0))
+    rad_pressure = int(bonus.get("rad_pressure", 0))
+    psy = int(bonus.get("psy_resist", 0))
+    if power:
+        parts.append(f"+{power} сила")
+    if hp:
+        parts.append(f"+{hp} HP")
+    if armor:
+        parts.append(f"+{armor} защита")
+    if loot:
+        parts.append(f"+{loot}% лут")
+    if income:
+        parts.append(f"+{income}% доход")
+    if energy_regen:
+        parts.append(f"+{energy_regen}% энергия")
+    if hp_regen:
+        parts.append(f"+{hp_regen} HP/мин")
+    if cleanse:
+        parts.append(f"очистка рад. {cleanse}")
+    if rad_pressure:
+        parts.append(f"☢ +{rad_pressure} рад")
+    if psy:
+        parts.append(f"+{psy}% psi-защита")
+    if not compact and not parts:
+        try:
+            gl = _gl()
+            if display_name in getattr(gl, "ARTIFACT_ENERGY_REGEN_NAMES", frozenset()):
+                parts.append("восстановление энергии")
+            if display_name in getattr(gl, "ARTIFACT_RAD_CLEANSE_NAMES", frozenset()):
+                parts.append("пассивная очистка радиации")
+        except Exception:
+            pass
+    return ", ".join(parts) if parts else "без бонуса"
+
+
 def _wear_field(slot_key: str) -> str:
     return f"{slot_key}{ARTIFACT_WEAR_SLOT_SUFFIX}"
 
@@ -711,22 +757,13 @@ def build_my_artifacts_text(storage: Storage, telegram_id: int) -> str:
             lines.append(f"  {idx}. пусто")
             continue
         wear = get_artifact_wear(player, slot_key)
-        short = artifact_bonus_entry(name)
-        bits = []
-        if short.get("power"):
-            bits.append(f"+{short['power']} сила")
-        if short.get("hp"):
-            bits.append(f"+{short['hp']} HP")
-        if short.get("rad_pressure"):
-            bits.append(f"+{short['rad_pressure']} рад")
-        if short.get("cleanse_power"):
-            bits.append(f"очистка {short['cleanse_power']}")
-        lines.append(f"  {idx}. {name} ({wear}%) — {', '.join(bits) or 'без бонуса'}")
+        lines.append(f"  {idx}. {name} ({wear}%) — {artifact_bonus_text(name)}")
     inv_lines = []
     for key in all_valuable_artifact_keys():
         qty = int(player.inventory.get(key, 0))
         if qty > 0:
-            inv_lines.append(f"• {gl.ITEM_LABELS.get(key, key)} ×{qty}")
+            label = gl.ITEM_LABELS.get(key, key)
+            inv_lines.append(f"• {label} ×{qty} — {artifact_bonus_text(label)}")
     lines.extend(["", "В инвентаре (ценные):"])
     lines.extend(inv_lines or ["• пусто"])
     junk_count = sum(int(player.inventory.get(k, 0)) for k in gl.ARTIFACT_JUNK_KEYS)

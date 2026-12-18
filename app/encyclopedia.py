@@ -86,30 +86,24 @@ def encyclopedia_armor_text() -> str:
 
 def encyclopedia_artifacts_text() -> str:
     from app.game_logic import (
-        ARTIFACT_EQUIP_BONUSES, ARTIFACT_INVENTORY_TO_NAME,
-        ARTIFACT_JUNK_KEYS, ARTIFACT_RAD_CLEANSE_NAMES,
-        ARTIFACT_ENERGY_REGEN_NAMES,
+        ARTIFACT_INVENTORY_TO_NAME,
+        ARTIFACT_JUNK_KEYS,
     )
+    from app.artifact_features import artifact_bonus_text
+
     lines = ["💎 Артефакты — надеваются в слоты брони и дают пассивные бонусы:"]
     seen = set()
     for key, name in ARTIFACT_INVENTORY_TO_NAME.items():
         if key in ARTIFACT_JUNK_KEYS or name in seen:
             continue
         seen.add(name)
-        bonus = ARTIFACT_EQUIP_BONUSES.get(name) or {}
-        parts = []
-        pw = int(bonus.get("power", 0))
-        hp = int(bonus.get("hp", 0))
-        loot = int(bonus.get("loot_chance", 0))
-        income = int(bonus.get("income", 0))
-        if pw: parts.append(f"сила +{pw}")
-        if hp: parts.append(f"HP +{hp}")
-        if loot: parts.append(f"шанс находки +{loot}%")
-        if income: parts.append(f"пассивный доход +{income}")
-        if name in ARTIFACT_RAD_CLEANSE_NAMES: parts.append("очистка радиации")
-        if name in ARTIFACT_ENERGY_REGEN_NAMES: parts.append("восстановление энергии")
-        desc = ", ".join(parts) if parts else "без бонусов"
+        desc = artifact_bonus_text(name)
         lines.append(f"• {name} — {desc}")
+    for name in ("Артефакт «Предел-1»", "Артефакт «Предел-2»", "Артефакт «Предел-3»"):
+        if name in seen:
+            continue
+        seen.add(name)
+        lines.append(f"• {name} — часть для сборки «Артефакта «Предел»».")
     if ARTIFACT_JUNK_KEYS:
         junk = ", ".join(ARTIFACT_INVENTORY_TO_NAME.get(k, k) for k in ARTIFACT_JUNK_KEYS)
         lines.append(f"Мусорные арты (без бонусов, продаются): {junk}.")

@@ -6083,6 +6083,7 @@ def list_equippable_for_slot(character: Character, slot: str) -> list[tuple[str,
 
 
 def _artifact_bonus_short(artifact_name: str) -> str:
+    """Краткое описание характеристик артефакта (единое для всех экранов)."""
     if artifact_name in ARTIFACT_ENERGY_REGEN_NAMES:
         power = int(ARTIFACT_EQUIP_BONUSES.get(artifact_name, {}).get("power", 2))
         return f"+{power} сила, +5% энергия"
@@ -6093,36 +6094,18 @@ def _artifact_bonus_short(artifact_name: str) -> str:
             f"{ARTIFACT_RAD_CLEANSE_INTERVAL_MINUTES} мин"
         )
     try:
-        from app.artifact_features import artifact_bonus_entry
-        bonus = artifact_bonus_entry(artifact_name)
+        from app.artifact_features import artifact_bonus_text
+        return artifact_bonus_text(artifact_name)
     except Exception:
         bonus = ARTIFACT_EQUIP_BONUSES.get(artifact_name, {})
-    parts: list[str] = []
-    power = int(bonus.get("power", 0))
-    hp = int(bonus.get("hp", 0))
-    armor = int(bonus.get("armor", 0))
-    loot = int(bonus.get("loot_chance", 0))
-    income = int(bonus.get("income", 0))
-    energy_regen = int(bonus.get("energy_regen", 0))
-    hp_regen = int(bonus.get("hp_regen", 0))
-    cleanse = int(bonus.get("cleanse_power", 0))
-    if power:
-        parts.append(f"+{power} сила")
-    if hp:
-        parts.append(f"+{hp} HP")
-    if armor:
-        parts.append(f"+{armor} защита")
-    if loot:
-        parts.append(f"+{loot}% лут")
-    if income:
-        parts.append(f"+{income}% доход")
-    if energy_regen:
-        parts.append(f"+{energy_regen}% энергия")
-    if hp_regen:
-        parts.append(f"+{hp_regen} HP/мин")
-    if cleanse:
-        parts.append(f"очистка рад. {cleanse}")
-    return ", ".join(parts) if parts else "без бонуса"
+        parts: list[str] = []
+        power = int(bonus.get("power", 0))
+        hp = int(bonus.get("hp", 0))
+        if power:
+            parts.append(f"+{power} сила")
+        if hp:
+            parts.append(f"+{hp} HP")
+        return ", ".join(parts) if parts else "без бонуса"
 
 
 def build_equip_root_text(character: Character) -> tuple[str, list[tuple[str, str, int]]]:
