@@ -832,7 +832,10 @@ def _walk_position(storage: Storage, user_id: int):
 # Торговец (app/game_logic: buy/sell/repair/equip)
 # ---------------------------------------------------------------------------
 
-_TRADE_CATEGORIES = ("consumables", "trophies", "gear", "armor", "weapons")
+_TRADE_SELL_CATEGORIES = ("consumables", "trophies", "gear", "armor", "weapons")
+_TRADE_BUY_CATEGORIES = ("consumables", "gear", "armor", "weapons")
+_TRADE_PAGE_SIZE = 5
+_TRADE_QTY_AMOUNTS = (1, 5, 10, 25)
 
 
 def _trade_cat_label(category: str) -> str:
@@ -869,12 +872,105 @@ def _shop_sell_price(key: str) -> int:
     return int(item.get("sell_price", 0))
 
 
-async def _trader_menu(bot: VkMessenger, storage: Storage, event: VkEvent) -> None:
-    """Корневое меню торговца (reply-клавиатура).
+def _trade_buy_catalog(category: str) -> list[tuple[str, str]]:
+    """Список (подпись_кнопки, ключ_товара) для категории покупки — как в TG."""
+    from app.game_logic import (
+        shop_armor_button_title,
+        shop_consumable_button_title,
+        shop_gear_button_title,
+        shop_weapon_button_title,
+    )
 
-    «🔧 Ремонт» убран из меню торговца (ремонт — у 🛠 Техника),
-    «⚙️ Экипировка» — убрана (она живёт в 🎒 Инвентаре).
-    """
+    if category == "consumables":
+        keys = [
+            ("energy_drink", None),
+            ("vodka", None),
+            ("bread", None),
+            ("sausage", None),
+            ("stew", None),
+            ("water_bottle", "Вода"),
+            ("mineral_water", None),
+            ("beard_tea", None),
+            ("diesel_can", "Дизель +5"),
+            ("gasoline_can", "Бензин +5"),
+        ]
+        return [(shop_consumable_button_title(k, label=lbl), k) for k, lbl in keys]
+    if category == "gear":
+        keys = [
+            "detector_otklik",
+            "detector_medved",
+            "detector_veles",
+            "detector_svarog",
+            "niva",
+            "bicycle",
+            "truck",
+            "sleeping_bag",
+            "stash_case",
+            "stash_coordinates",
+            "radio_set",
+        ]
+        return [(shop_gear_button_title(k), k) for k in keys]
+    if category == "armor":
+        keys = [
+            ("armor_leather", "armor_leather"),
+            ("armor_stalker_vest", "armor_stalker_vest"),
+            ("armor_zarya", "armor_sunrise"),
+            ("armor_psz7d", "armor_psz7d"),
+            ("armor_bulat", "armor_berill5m"),
+            ("armor_seva", "armor_seva"),
+            ("armor_scientific", "armor_scientific"),
+            ("armor_exo", "armor_exoskeleton"),
+            ("armor_nosorog", "armor_nosorog"),
+        ]
+        return [(shop_armor_button_title(title_key), buy_key) for title_key, buy_key in keys]
+    if category == "weapons":
+        ammo = [
+            "ammo_pistol",
+            "ammo_shotgun",
+            "ammo_rifle",
+            "ammo_gauss",
+        ]
+        weapons = [
+            ("weapon_pm", "weapon_pm"),
+            ("weapon_fort12", "weapon_fora12"),
+            ("weapon_sawedoff", "weapon_sawedoff"),
+            ("weapon_mp5", "weapon_mp5"),
+            ("weapon_chaser13", "weapon_chaser13"),
+            ("weapon_aks74u", "weapon_aks74u"),
+            ("weapon_ak74", "weapon_ak74"),
+            ("weapon_spas12", "weapon_spas12"),
+            ("weapon_lr300", "weapon_lr300"),
+            ("weapon_il86", "weapon_il86"),
+            ("weapon_an94", "weapon_an94"),
+            ("weapon_gp37", "weapon_gp37"),
+            ("weapon_vintar", "weapon_vintar"),
+            ("weapon_svd", "weapon_svd"),
+            ("weapon_rp74", "weapon_rp74"),
+            ("weapon_gauss", "weapon_gauss"),
+            ("weapon_raccoon", "weapon_raccoon"),
+        ]
+        rows = [(shop_consumable_button_title(k), k) for k in ammo]
+        rows += [(shop_weapon_button_title(title_key), buy_key) for title_key, buy_key in weapons]
+        return rows
+    return []
+
+
+def _trade_gear_back_category(item_key: str) -> str:
+    """В какую категорию покупки вернуть после выбора товара."""
+    from app.vendors import shop_item_vendor
+
+    vendor = shop_item_vendor(item_key)
+    if vendor in ("medic", "tech"):
+        return "consumables"
+    if item_key in ("ammo_pack", "ammo_pistol", "ammo_shotgun", "ammo_rifle", "ammo_gauss"):
+        return "weapons"
+    if item_key == "stash_case":
+        return "gear"
+    return "consumables"
+
+
+async def _trader_menu(bot: VkMessenger, storage: Storage, event: VkEvent) -> None:
+    """Корневое меню торговца (reply-клавиатура)."""
     keyboard = reply_keyboard(
         ["🛒 Купить", "💰 Продать"],
         ["🛠 Техник", "🧑‍⚕️ Медик"],
@@ -884,42 +980,37 @@ async def _trader_menu(bot: VkMessenger, storage: Storage, event: VkEvent) -> No
 
 
 async def _trader_buy(bot: VkMessenger, storage: Storage, event: VkEvent) -> None:
-    """Выбор категории товаров на покупку."""
-    rows = [(_trade_cat_label(cat), f"trade:buycat:{cat}") for cat in _TRADE_CATEGORIES]
-    rows.append(("⬅️ Назад", "trade:root"))
-    await bot.send_message(event.peer_id, "🛒 Что покупаем?", reply_markup=inline_keyboard(*[[r] for r in rows]))
-
-
-_TRADE_PAGE_SIZE = 6
+    """Выбор категории товаров на покупку (без продажных трофеев)."""
+    rows = [[(_trade_cat_label(cat), f"trade:buycat:{cat}")] for cat in _TRADE_BUY_CATEGORIES]
+    rows.append([("⬅️ Назад", "trade:root")])
+    await bot.send_message(event.peer_id, "🛒 Что покупаем?", reply_markup=inline_keyboard(*rows))
 
 
 async def _trader_buy_category(
     bot: VkMessenger, storage: Storage, event: VkEvent, category: str, page: int = 0
 ) -> None:
-    from app.game_logic import TRADER_SELL_CATALOG
     from app.vendors import vendor_item_is_unlocked, vendor_item_lock_hint
 
     uid = int(event.user_id)
-    keys = list(TRADER_SELL_CATALOG.get(category, []))
-    if not keys:
+    items = _trade_buy_catalog(category)
+    if not items:
         await bot.send_message(
             event.peer_id,
             f"🛒 {_trade_cat_label(category)}: товаров нет.",
             reply_markup=inline_keyboard([("⬅️ Назад", "trade:buy")]),
         )
         return
-    total_pages = max(1, (len(keys) + _TRADE_PAGE_SIZE - 1) // _TRADE_PAGE_SIZE)
+    total_pages = max(1, (len(items) + _TRADE_PAGE_SIZE - 1) // _TRADE_PAGE_SIZE)
     safe_page = max(0, min(int(page), total_pages - 1))
-    chunk = keys[safe_page * _TRADE_PAGE_SIZE : (safe_page + 1) * _TRADE_PAGE_SIZE]
-    rows = []
-    for key in chunk:
-        price = _shop_buy_price(key)
+    chunk = items[safe_page * _TRADE_PAGE_SIZE : (safe_page + 1) * _TRADE_PAGE_SIZE]
+    rows: list[list] = []
+    for title, key in chunk:
         if vendor_item_is_unlocked(storage, uid, key):
-            label = f"{_shop_title(key)} — {price} RU"
+            label = title
         else:
             hint = vendor_item_lock_hint(key)
             suffix = f" ({hint})" if hint else ""
-            label = f"🔒 {_shop_title(key)} — нужен авторитет{suffix}"
+            label = f"🔒 {title} — нужен авторитет{suffix}"
         rows.append([(label, f"trade:buyitem:{key}")])
     nav = []
     if safe_page > 0:
@@ -930,45 +1021,74 @@ async def _trader_buy_category(
     if nav:
         rows.append(nav)
     rows.append([("⬅️ Назад", "trade:buy")])
-    await bot.send_message(event.peer_id, f"🛒 {_trade_cat_label(category)}:", reply_markup=inline_keyboard(*rows))
+    await bot.send_message(
+        event.peer_id, f"🛒 {_trade_cat_label(category)}:", reply_markup=inline_keyboard(*rows)
+    )
 
 
-async def _trader_buy_item(bot: VkMessenger, storage: Storage, event: VkEvent, key: str) -> None:
-    from app.game_logic import buy_item
+async def _trader_buy_item(
+    bot: VkMessenger, storage: Storage, event: VkEvent, key: str, amount: int = 0
+) -> None:
+    """Купить товар. amount=0 → если товар пачкой, показать выбор количества."""
+    from app.game_logic import BULK_BUY_ITEM_KEYS, buy_item
 
-    result = buy_item(storage, int(event.user_id), key, amount=1)
-    await bot.send_message(event.peer_id, result.text, reply_markup=inline_keyboard([("⬅️ Назад", "trade:buy")]))
+    if amount <= 0:
+        unit_price = _shop_buy_price(key)
+        title = _shop_title(key)
+        if key in BULK_BUY_ITEM_KEYS and unit_price > 0:
+            back_cat = _trade_gear_back_category(key)
+            rows = []
+            for qty in _TRADE_QTY_AMOUNTS:
+                total = unit_price * qty
+                rows.append([(f"×{qty} — {total} RU", f"trade:buyitem:{key}:{qty}")])
+            rows.append([("⬅️ Назад", f"trade:buycat:{back_cat}")])
+            text = (
+                f"Покупка: {title}\n"
+                f"Цена за 1 шт.: {unit_price} RU\n"
+                f"Выбери количество:"
+            )
+            await bot.send_message(event.peer_id, text, reply_markup=inline_keyboard(*rows))
+            return
+        amount = 1
+    result = buy_item(storage, int(event.user_id), key, amount=amount)
+    back_cat = _trade_gear_back_category(key)
+    await bot.send_message(
+        event.peer_id, result.text, reply_markup=inline_keyboard([("⬅️ Назад", f"trade:buycat:{back_cat}")])
+    )
 
 
 async def _trader_sell(bot: VkMessenger, storage: Storage, event: VkEvent) -> None:
-    rows = [(_trade_cat_label(cat), f"trade:sellcat:{cat}") for cat in _TRADE_CATEGORIES]
-    rows.append(("⬅️ Назад", "trade:root"))
-    await bot.send_message(event.peer_id, "💰 Что продаём?", reply_markup=inline_keyboard(*[[r] for r in rows]))
+    rows = [[(_trade_cat_label(cat), f"trade:sellcat:{cat}")] for cat in _TRADE_SELL_CATEGORIES]
+    rows.append([("⬅️ Назад", "trade:root")])
+    await bot.send_message(event.peer_id, "💰 Что продаём?", reply_markup=inline_keyboard(*rows))
 
 
 async def _trader_sell_category(
     bot: VkMessenger, storage: Storage, event: VkEvent, category: str, page: int = 0
 ) -> None:
-    from app.game_logic import TRADER_SELL_CATALOG
+    from app.game_logic import TRADER_SELL_CATALOG, player_owns_sellable_item
 
     player = storage.get_character(int(event.user_id), refresh_energy=False)
-    keys = list(TRADER_SELL_CATALOG.get(category, []))
-    sellable: list[tuple[str, int]] = []
+    buttons: list[tuple[str, str]] = []
     if player is not None:
-        for key in keys:
-            amount = int((player.inventory or {}).get(key, 0))
-            if amount > 0:
-                sellable.append((key, amount))
-    if not sellable:
-        await bot.send_message(event.peer_id, "В этой категории продавать нечего.", reply_markup=inline_keyboard([("⬅️ Назад", "trade:sell")]))
+        for key in TRADER_SELL_CATALOG.get(category, ()):
+            if _shop_sell_price(key) <= 0:
+                continue
+            if not player_owns_sellable_item(player, key):
+                continue
+            buttons.append((f"Продать {_shop_title(key)} ({_shop_sell_price(key)})", key))
+    if not buttons:
+        await bot.send_message(
+            event.peer_id,
+            "В этой категории продавать нечего.",
+            reply_markup=inline_keyboard([("⬅️ Назад", "trade:sell")]),
+        )
         return
-    total_pages = max(1, (len(sellable) + _TRADE_PAGE_SIZE - 1) // _TRADE_PAGE_SIZE)
+    total_pages = max(1, (len(buttons) + _TRADE_PAGE_SIZE - 1) // _TRADE_PAGE_SIZE)
     safe_page = max(0, min(int(page), total_pages - 1))
-    chunk = sellable[safe_page * _TRADE_PAGE_SIZE : (safe_page + 1) * _TRADE_PAGE_SIZE]
-    rows = []
-    for key, amount in chunk:
-        price = _shop_sell_price(key)
-        label = f"Продать {_shop_title(key)} ×{amount} ({price})"
+    chunk = buttons[safe_page * _TRADE_PAGE_SIZE : (safe_page + 1) * _TRADE_PAGE_SIZE]
+    rows: list[list] = []
+    for label, key in chunk:
         rows.append([(label, f"trade:sellitem:{key}")])
     nav = []
     if safe_page > 0:
@@ -979,14 +1099,18 @@ async def _trader_sell_category(
     if nav:
         rows.append(nav)
     rows.append([("⬅️ Назад", "trade:sell")])
-    await bot.send_message(event.peer_id, f"💰 {_trade_cat_label(category)}:", reply_markup=inline_keyboard(*rows))
+    await bot.send_message(
+        event.peer_id, f"💰 {_trade_cat_label(category)}:", reply_markup=inline_keyboard(*rows)
+    )
 
 
 async def _trader_sell_item(bot: VkMessenger, storage: Storage, event: VkEvent, key: str) -> None:
     from app.game_logic import sell_item
 
     result = sell_item(storage, int(event.user_id), key)
-    await bot.send_message(event.peer_id, result.text, reply_markup=inline_keyboard([("⬅️ Назад", "trade:sell")]))
+    await bot.send_message(
+        event.peer_id, result.text, reply_markup=inline_keyboard([("⬅️ Назад", "trade:sell")])
+    )
 
 
 async def _trader_repair(bot: VkMessenger, storage: Storage, event: VkEvent) -> None:
@@ -1072,7 +1196,8 @@ async def _trader_callback(bot: VkMessenger, storage: Storage, event: VkEvent, p
         page = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
         await _trader_buy_category(bot, storage, event, parts[2], page)
     elif cmd == "buyitem":
-        await _trader_buy_item(bot, storage, event, parts[2])
+        amount = int(parts[3]) if len(parts) > 3 and parts[3].isdigit() else 0
+        await _trader_buy_item(bot, storage, event, parts[2], amount)
     elif cmd == "sell":
         await _trader_sell(bot, storage, event)
     elif cmd == "sellcat":
