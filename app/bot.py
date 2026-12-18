@@ -7406,6 +7406,13 @@ async def _handle_callback(bot: VkMessenger, storage: Storage, event: VkEvent) -
     if payload.startswith("pda:"):
         await _pda_callback(bot, storage, event, payload)
         return
+    if payload.startswith("encyclopedia:"):
+        section = payload[len("encyclopedia:"):].strip()
+        if section:
+            await _pda_encyclopedia_section(bot, storage, event, section)
+        else:
+            await _pda_encyclopedia(bot, storage, event)
+        return
     if payload.startswith("players:"):
         await _players_callback(bot, storage, event, payload)
         return
