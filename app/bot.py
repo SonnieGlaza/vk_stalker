@@ -883,14 +883,23 @@ def _vk_label(text: str, *, limit: int = VK_BUTTON_LABEL_LIMIT) -> str:
     return raw[: max(1, limit - 1)].rstrip() + "…"
 
 
+def _trade_buy_label(key: str, *, bulk: bool = False) -> str:
+    """Компактная подпись товара в торговце: имя + цена (характеристики — в Справочнике)."""
+    name = _shop_title(key)
+    price = _shop_buy_price(key)
+    if price <= 0:
+        return name
+    if bulk:
+        return f"{name} (от {price})"
+    return f"{name} · {price}"
+
+
 def _trade_buy_catalog(category: str) -> list[tuple[str, str]]:
-    """Список (подпись_кнопки, ключ_товара) для категории покупки — как в TG."""
-    from app.game_logic import (
-        shop_armor_button_title,
-        shop_consumable_button_title,
-        shop_gear_button_title,
-        shop_weapon_button_title,
-    )
+    """Список (подпись_кнопки, ключ_товара) для категории покупки.
+
+    В торговце показываем только имя и цену; характеристики — в Справочнике.
+    """
+    from app.game_logic import BULK_BUY_ITEM_KEYS
 
     if category == "consumables":
         keys = [
@@ -905,7 +914,13 @@ def _trade_buy_catalog(category: str) -> list[tuple[str, str]]:
             ("diesel_can", "Дизель +5"),
             ("gasoline_can", "Бензин +5"),
         ]
-        return [(shop_consumable_button_title(k, label=lbl), k) for k, lbl in keys]
+        rows = []
+        for k, _lbl in keys:
+            name = _lbl if _lbl else _shop_title(k)
+            price = _shop_buy_price(k)
+            label = f"{name} (от {price})" if price > 0 else name
+            rows.append((label, k))
+        return rows
     if category == "gear":
         keys = [
             "detector_otklik",
@@ -920,7 +935,7 @@ def _trade_buy_catalog(category: str) -> list[tuple[str, str]]:
             "stash_coordinates",
             "radio_set",
         ]
-        return [(shop_gear_button_title(k), k) for k in keys]
+        return [(f"{_shop_title(k)} · {_shop_buy_price(k)}" if _shop_buy_price(k) > 0 else _shop_title(k), k) for k in keys]
     if category == "armor":
         keys = [
             ("armor_leather", "armor_leather"),
@@ -933,7 +948,12 @@ def _trade_buy_catalog(category: str) -> list[tuple[str, str]]:
             ("armor_exo", "armor_exoskeleton"),
             ("armor_nosorog", "armor_nosorog"),
         ]
-        return [(shop_armor_button_title(title_key), buy_key) for title_key, buy_key in keys]
+        rows = []
+        for title_key, buy_key in keys:
+            name = _shop_title(title_key)
+            price = _shop_buy_price(title_key)
+            rows.append((f"{name} · {price}" if price > 0 else name, buy_key))
+        return rows
     if category == "weapons":
         ammo = [
             "ammo_pistol",
@@ -960,8 +980,13 @@ def _trade_buy_catalog(category: str) -> list[tuple[str, str]]:
             ("weapon_gauss", "weapon_gauss"),
             ("weapon_raccoon", "weapon_raccoon"),
         ]
-        rows = [(shop_consumable_button_title(k), k) for k in ammo]
-        rows += [(shop_weapon_button_title(title_key), buy_key) for title_key, buy_key in weapons]
+        rows = []
+        for k in ammo:
+            price = _shop_buy_price(k)
+            rows.append((f"{_shop_title(k)} (от {price})" if price > 0 else _shop_title(k), k))
+        for title_key, buy_key in weapons:
+            price = _shop_buy_price(title_key)
+            rows.append((f"{_shop_title(title_key)} · {price}" if price > 0 else _shop_title(title_key), buy_key))
         return rows
     return []
 
