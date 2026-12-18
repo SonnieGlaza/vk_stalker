@@ -872,6 +872,17 @@ def _shop_sell_price(key: str) -> int:
     return int(item.get("sell_price", 0))
 
 
+VK_BUTTON_LABEL_LIMIT = 40
+
+
+def _vk_label(text: str, *, limit: int = VK_BUTTON_LABEL_LIMIT) -> str:
+    """Обрезка подписи кнопки под лимит VK (иначе VK отклоняет клавиатуру)."""
+    raw = " ".join(str(text).split())
+    if len(raw) <= limit:
+        return raw
+    return raw[: max(1, limit - 1)].rstrip() + "…"
+
+
 def _trade_buy_catalog(category: str) -> list[tuple[str, str]]:
     """Список (подпись_кнопки, ключ_товара) для категории покупки — как в TG."""
     from app.game_logic import (
@@ -1009,8 +1020,8 @@ async def _trader_buy_category(
             label = title
         else:
             hint = vendor_item_lock_hint(key)
-            suffix = f" ({hint})" if hint else ""
-            label = f"🔒 {title} — нужен авторитет{suffix}"
+            label = f"🔒 {title} ({hint})" if hint else f"🔒 {title}"
+        label = _vk_label(label)
         rows.append([(label, f"trade:buyitem:{key}")])
     nav = []
     if safe_page > 0:
@@ -1076,7 +1087,7 @@ async def _trader_sell_category(
                 continue
             if not player_owns_sellable_item(player, key):
                 continue
-            buttons.append((f"Продать {_shop_title(key)} ({_shop_sell_price(key)})", key))
+            buttons.append((_vk_label(f"Продать {_shop_title(key)} ({_shop_sell_price(key)})"), key))
     if not buttons:
         await bot.send_message(
             event.peer_id,
