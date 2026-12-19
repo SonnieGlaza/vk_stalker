@@ -732,9 +732,10 @@ def stash_combat_action(storage: Storage, telegram_id: int, action: str) -> Acti
     md["hp"] = mhp
     session.mutant_data[key] = md
     save_stash_session(storage, telegram_id, session)
-    image = render_stash_for_player(storage, telegram_id, session, player)
+    fresh = updated or player
+    image = render_stash_for_player(storage, telegram_id, session, fresh)
     miss = "" if hit else " (промах!)"
-    return ActionResult(True, f"{note}{miss}: {mname} — {mhp} HP. Он бьёт: -{mdamage} HP.", payload={"stash_image": image, "stash_active": True, "stash_combat": True, "caption": stash_status_caption(session, player), "move_note": f"{note}{miss}: {mname} — {mhp} HP. -{mdamage} HP тебе."})
+    return ActionResult(True, f"{note}{miss}: {mname} — {mhp} HP. Он бьёт: -{mdamage} HP.", payload={"stash_image": image, "stash_active": True, "stash_combat": True, "caption": stash_status_caption(session, fresh), "move_note": f"{note}{miss}: {mname} — {mhp} HP. -{mdamage} HP тебе."})
 
 
 def stash_medkit_action(storage: Storage, telegram_id: int) -> ActionResult:
