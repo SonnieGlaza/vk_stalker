@@ -5751,6 +5751,7 @@ def _build_info_text() -> str:
         f"  Проигравший: HP {DUEL_LOSER_HP_REMAINING}, −{DUEL_LOSER_MONEY_PERCENT}% денег "
         f"(макс. {DUEL_LOSER_MONEY_CAP} RU).\n"
         "• /respawn — возродиться, если HP=0.\n"
+        "• fixme — сброс зависших вылазки/боя без респавна.\n"
         "• сбор [текст] — оповестить бойцов (только командир группировки).\n\n"
         "Механики:\n"
         "• 🗺 Переходы: 1 игровая минута ≈ 10 сек реально; "
@@ -7090,6 +7091,22 @@ async def _handle_message(bot: VkMessenger, storage: Storage, event: VkEvent) ->
         return
     # Админ-команды (give / fixme / top / deleteplayer / title / setseason ...).
     lowered_word = lowered.split()[0] if lowered.split() else ""
+    if lowered_word in ("fixme", "/fixme", "починить", "/починить") and not is_admin_user(int(event.user_id)):
+        # Игровой сброс зависших сессий (вылазка/бой) без респавна — как /fixme в Telegram.
+        from app.player_busy import recover_stuck_player
+
+        uid = int(event.user_id)
+        try:
+            _dead_now, hp = recover_stuck_player(storage, uid, force_clear=True)
+            await bot.send_message(
+                int(event.peer_id),
+                f"Зависшие режимы сброшены. HP: {hp}. Можешь играть.",
+                reply_markup=_menu_keyboard(),
+            )
+        except Exception as exc:
+            logger.warning("fixme failed: %s", exc)
+            await bot.send_message(int(event.peer_id), "Не удалось сбросить.")
+        return
     if lowered_word in (
         "give", "/give", "top", "/top", "fixme", "/fixme",
         "unstick", "/unstick", "deleteplayer", "/deleteplayer",

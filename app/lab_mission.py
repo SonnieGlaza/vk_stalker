@@ -1586,7 +1586,7 @@ def _mutant_attack_damage(
         mg = int(_enemy_attack_param(session, pos, "attack_damage", 9))
         if character is not None:
             mg = apply_incoming_damage(mg, character, min_damage=1)
-        mg = max(1, int(round(mg * mult)))
+        mg = max(1, int(round(mg * mult))) if mg > 0 and mult > 0 else 0
         return mg, side
     base_lo, base_hi = LAB_MUTANT_BASE_DAMAGE
     raw = random.randint(base_lo, base_hi)
@@ -1594,7 +1594,7 @@ def _mutant_attack_damage(
     if ranged:
         raw = max(1, int(raw * 0.72))
     dmg = apply_incoming_damage(raw, character, min_damage=1) if character is not None else raw
-    dmg = max(8, int(round(dmg * mult)))
+    dmg = max(8, int(round(dmg * mult))) if dmg > 0 and mult > 0 else 0
     return dmg, side
 
 
@@ -1650,7 +1650,10 @@ def _mutant_attack(
             rad_txt = f" ☢+{rad}" if rad else ""
             phrase = encounter_phrase_for_kind(kind, npc=False)
             ranged_txt = "Удар" if ranged else "Бой"
-            parts.append(f"{ranged_txt} {phrase} ({side_txt}): −{dmg} HP.{rad_txt}")
+            if dmg <= 0:
+                parts.append(f"{ranged_txt} {phrase} ({side_txt}): броня сбила удар.{rad_txt}")
+            else:
+                parts.append(f"{ranged_txt} {phrase} ({side_txt}): −{dmg} HP.{rad_txt}")
         return (" ".join(parts)) if len(parts) == 1 else ("По площади: " + "; ".join(parts))
     dmg, side = _mutant_attack_damage(
         session,
@@ -1671,6 +1674,8 @@ def _mutant_attack(
     rad_txt = f" ☢+{rad}" if rad else ""
     phrase = encounter_phrase_for_kind(kind, npc=False)
     ranged_txt = "Удар" if ranged else "Бой"
+    if dmg <= 0:
+        return f"{ranged_txt} {phrase} ({side_txt}): броня сбила удар.{rad_txt}"
     return f"{ranged_txt} {phrase} ({side_txt}): −{dmg} HP.{rad_txt}"
 
 
@@ -1684,9 +1689,11 @@ def _npc_melee_attack(
 ) -> str:
     raw = npc_weapon_damage(weapon or "ПМ")
     dmg = apply_incoming_damage(raw, character, min_damage=1) if character is not None else raw
-    dmg = max(20, int(round(dmg * mult)))
+    dmg = max(20, int(round(dmg * mult))) if dmg > 0 and mult > 0 else 0
     _apply_damage_to_player(session, dmg, cause="npc", killer_name=_enemy_label(kind, npc=True))
     phrase = encounter_phrase_for_kind(kind, npc=True)
+    if dmg <= 0:
+        return f"Бой {phrase}: броня сбила удар."
     return f"Бой {phrase}: −{dmg} HP."
 
 
@@ -1744,7 +1751,7 @@ def _npc_shots(storage: Storage, session: LabSession) -> list[str]:
         else:
             dmg = pre
         mult = _enemy_mult(session, i) * admin_mult
-        dmg = max(10, int(round(dmg * mult)))
+        dmg = max(10, int(round(dmg * mult))) if dmg > 0 and mult > 0 else 0
         _apply_damage_to_player(session, dmg, cause="npc", killer_name=_enemy_label(
             session.enemy_kinds[i] if i < len(session.enemy_kinds) else "dark_stalker", npc=True
         ))

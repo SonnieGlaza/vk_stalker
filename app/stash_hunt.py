@@ -34,6 +34,7 @@ from app.game_logic import (
     STASH_CONSUMABLE_DROP_CHANCE_BY_KEY,
     _is_dead,
     _dead_block_text,
+    apply_incoming_damage,
     effective_max_health,
     is_traveling,
     travel_block_text,
@@ -677,14 +678,16 @@ def stash_combat_action(storage: Storage, telegram_id: int, action: str) -> Acti
         heal_res = use_medkit_item(storage, telegram_id, chosen)
         if not heal_res.ok:
             return heal_res
-        storage.change_health(telegram_id, -mdamage)
+        hit_damage = apply_incoming_damage(mdamage, player, min_damage=1)
+        storage.change_health(telegram_id, -hit_damage)
         updated = storage.get_character(telegram_id, refresh_energy=False)
         if updated is not None and updated.health <= 0:
             clear_stash_session(storage, telegram_id)
-            return ActionResult(False, f"{mname} добил тебя: -{mdamage} HP. Ты погиб.", payload={"stash_active": False, "stash_dead": True})
+            return ActionResult(False, f"{mname} добил тебя: -{hit_damage} HP. Ты погиб.", payload={"stash_active": False, "stash_dead": True})
         save_stash_session(storage, telegram_id, session)
         image = render_stash_for_player(storage, telegram_id, session, updated or player)
-        msg = f"{heal_res.text} {mname} бьёт: -{mdamage} HP."
+        hit_note = "броня сбила удар" if hit_damage <= 0 else f"-{hit_damage} HP"
+        msg = f"{heal_res.text} {mname} бьёт: {hit_note}."
         return ActionResult(True, msg, payload={"stash_image": image, "stash_active": True, "stash_combat": True, "caption": stash_status_caption(session, updated or player), "move_note": msg})
     if action == "flee":
         session.combat = None
@@ -720,11 +723,12 @@ def stash_combat_action(storage: Storage, telegram_id: int, action: str) -> Acti
         save_stash_session(storage, telegram_id, session)
         image = render_stash_for_player(storage, telegram_id, session, player)
         return ActionResult(True, f"Ты прикончил {mname} ({note}).{loot_text}", payload={"stash_image": image, "stash_active": True, "caption": stash_status_caption(session, player), "move_note": f"{mname} повержен.{loot_text}"})
-    storage.change_health(telegram_id, -mdamage)
+    hit_damage = apply_incoming_damage(mdamage, player, min_damage=1)
+    storage.change_health(telegram_id, -hit_damage)
     updated = storage.get_character(telegram_id, refresh_energy=False)
     if updated is not None and updated.health <= 0:
         clear_stash_session(storage, telegram_id)
-        return ActionResult(False, f"{mname} добил тебя: -{mdamage} HP. Ты погиб.", payload={"stash_active": False, "stash_dead": True})
+        return ActionResult(False, f"{mname} добил тебя: -{hit_damage} HP. Ты погиб.", payload={"stash_active": False, "stash_dead": True})
     combat["hp"] = mhp
     session.combat = combat
     key = str(combat.get("key") or "")
@@ -735,7 +739,9 @@ def stash_combat_action(storage: Storage, telegram_id: int, action: str) -> Acti
     fresh = updated or player
     image = render_stash_for_player(storage, telegram_id, session, fresh)
     miss = "" if hit else " (промах!)"
-    return ActionResult(True, f"{note}{miss}: {mname} — {mhp} HP. Он бьёт: -{mdamage} HP.", payload={"stash_image": image, "stash_active": True, "stash_combat": True, "caption": stash_status_caption(session, fresh), "move_note": f"{note}{miss}: {mname} — {mhp} HP. -{mdamage} HP тебе."})
+    hit_note = "броня сбила удар" if hit_damage <= 0 else f"-{hit_damage} HP"
+    move_hit = "броня сбила удар." if hit_damage <= 0 else f"-{hit_damage} HP тебе."
+    return ActionResult(True, f"{note}{miss}: {mname} — {mhp} HP. Он бьёт: {hit_note}.", payload={"stash_image": image, "stash_active": True, "stash_combat": True, "caption": stash_status_caption(session, fresh), "move_note": f"{note}{miss}: {mname} — {mhp} HP. {move_hit}"})
 
 
 def stash_medkit_action(storage: Storage, telegram_id: int) -> ActionResult:

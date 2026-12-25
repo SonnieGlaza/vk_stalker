@@ -5945,14 +5945,14 @@ def sell_item(storage: Storage, telegram_id: int, item_key: str) -> ActionResult
         weapon_name = str(item["name"])
         equipped_weapon = str(character.equipment.get("weapon", "Нож"))
         final_sell_price = sell_price
-        if equipped_weapon == weapon_name:
+        if not _remove_inventory_for_sell(storage, telegram_id, item_key):
+            if equipped_weapon != weapon_name:
+                return ActionResult(False, f"У тебя нет оружия: {weapon_name}.")
             if weapon_name == "Нож":
                 return ActionResult(False, "Нож продать нельзя.")
             weapon_durability = _durability_percent(character, "weapon")
             final_sell_price = _price_with_durability(sell_price, weapon_durability)
             storage.set_equipment_item(telegram_id, "weapon", "Нож")
-        elif not _remove_inventory_for_sell(storage, telegram_id, item_key):
-            return ActionResult(False, f"У тебя нет оружия: {weapon_name}.")
         storage.change_money(telegram_id, final_sell_price)
         if final_sell_price != sell_price:
             return ActionResult(
@@ -5965,16 +5965,15 @@ def sell_item(storage: Storage, telegram_id: int, item_key: str) -> ActionResult
         armor_name = str(item["name"])
         equipped_armor = str(character.equipment.get("armor", "Куртка новичка"))
         final_sell_price = sell_price
-        if equipped_armor == armor_name:
+        upgrade_note = ""
+        if not _remove_inventory_for_sell(storage, telegram_id, item_key):
+            if equipped_armor != armor_name:
+                return ActionResult(False, f"У тебя нет брони: {armor_name}.")
             armor_durability = _durability_percent(character, "armor")
             final_sell_price = _price_with_durability(sell_price, armor_durability)
             returned = _return_armor_upgrades_to_inventory(storage, telegram_id, character)
             storage.set_equipment_item(telegram_id, "armor", "Куртка новичка")
             upgrade_note = f"\nУлучшения брони сняты в инвентарь: ×{returned}." if returned else ""
-        elif not _remove_inventory_for_sell(storage, telegram_id, item_key):
-            return ActionResult(False, f"У тебя нет брони: {armor_name}.")
-        else:
-            upgrade_note = ""
         storage.change_money(telegram_id, final_sell_price)
         if final_sell_price != sell_price:
             return ActionResult(
